@@ -1,4 +1,22 @@
 {
+  "RichDownloadNotify": {
+    "name": "neo通知模板",
+    "description": "临时插件，用以复刻 MoviePilot-NEO 的通知模板富文本通知；内置资源下载模板。",
+    "labels": "通知,Telegram,下载",
+    "version": "1.0.3",
+    "icon": "https://telegram.org/img/t_logo.svg",
+    "author": "ifsherlock",
+    "author_url": "https://github.com/ifsherlock",
+    "level": 1,
+    "system_version": ">=3.3.1",
+    "release": true,
+    "history": {
+      "v1.0.3": "改名为 neo通知模板；内置现有普通及富消息模板，补齐 V3 配置入口与自动发布，明确临时复刻 MoviePilot-NEO 通知模板的用途。",
+      "v1.0.2": "默认模板增加媒体资料页链接、类别与片源平台，支持原始名称及种子链接。",
+      "v1.0.1": "跟随 MoviePilot 主题，替换《泰坦尼克号》示例图，并明确 Telegram 私聊试发入口。",
+      "v1.0.0": "支持下载富消息模板、电影和剧集预览、管理员私聊试发，以及 Telegram 原生紧凑表格。"
+    }
+  },
   "SubtitleManualUpload": {
     "name": "海拉鲁字幕大师",
     "description": "支持字幕搜索、上传、匹配、改名、智能调轴与自动入库的字幕管理插件。",

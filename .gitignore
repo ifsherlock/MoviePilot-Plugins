@@ -15,6 +15,8 @@ dist/
 !plugins.v2/*/dist/**
 !plugins.v3/*/dist/
 !plugins.v3/*/dist/**
+# neo通知模板的前端产物由发布工作流构建。
+plugins.v3/richdownloadnotify/dist/
 *.zip
 release_zips/
 .tmp-test-data/

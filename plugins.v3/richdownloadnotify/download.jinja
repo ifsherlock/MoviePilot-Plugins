@@ -1,0 +1,24 @@
+<p><b>📥 {% if media_link %}<a href="{{ media_link | e }}">{{ title_year | e }}</a>{% else %}{{ title_year | e }}{% endif %}{% if download_episodes %}{% if season_fmt %} {{ season_fmt | e }}{% endif %} {{ download_episodes | e }}{% elif season_episode %} {{ season_episode | e }}{% endif %}</b> · 开始下载</p>
+<table bordered striped compact>
+{%- if site_name or size -%}
+  <tr><td>🌐 站点</td><td><b>{{ (site_name or '-') | e }}</b></td><td>💾 大小</td><td><b>{{ (size or '-') | e }}</b></td></tr>
+{%- endif -%}
+{%- if category or seeders is number or seeders -%}
+  <tr><td>🎭 类别</td><td><b>{{ (category or '-') | e }}</b></td><td>🌱 做种</td><td><b>{{ (seeders if seeders is number else (seeders or '-')) | e }}</b></td></tr>
+{%- endif -%}
+{%- if webSource or resource_term -%}
+  <tr><td>🌟 质量</td><td colspan="3"><code>{{ (webSource or '') | e }}{% if webSource and resource_term %} {% endif %}{{ (resource_term or '') | e }}</code></td></tr>
+{%- endif -%}
+{%- if pubdate -%}
+  <tr><td>🕒 时间</td><td colspan="3">{{ pubdate | e }}</td></tr>
+{%- endif -%}
+{%- if labels -%}
+  <tr><td>🏷️ 标签</td><td colspan="3">{{ labels | e }}</td></tr>
+{%- endif -%}
+{%- if original_name or torrent_title -%}
+  <tr><td>📛 名称</td><td colspan="3">{%- if page_url is string and page_url.startswith(('http://', 'https://')) -%}<a href="{{ page_url | e }}">{{ (original_name or torrent_title) | e }}</a>{%- else -%}<code>{{ (original_name or torrent_title) | e }}</code>{%- endif -%}</td></tr>
+{%- endif -%}
+{%- if description -%}
+  <tr><td>📝 描述</td><td colspan="3">{{ description | e }}</td></tr>
+{%- endif -%}
+</table>
