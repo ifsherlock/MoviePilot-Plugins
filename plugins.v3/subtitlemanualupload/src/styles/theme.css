@@ -76,3 +76,27 @@ body[data-theme='transparent'] {
   --smu-card-bg-soft: rgba(var(--v-theme-surface), var(--transparent-opacity-light, 0.18));
   --smu-card-bg-disabled: rgba(var(--v-theme-surface), var(--transparent-opacity-light, 0.16));
 }
+
+/* Share MoviePilot's sidebar fill and keep backdrop filtering off the content. */
+:is(html, body)[data-theme='glass'] :is(.subtitle-upload-page, .smu-mobile-page) {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+}
+
+:is(html, body)[data-theme='glass'] :is(.subtitle-upload-page, .smu-mobile-page)::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  content: "";
+  background: var(--glass-v3-card-background, var(--smu-page-bg));
+  -webkit-backdrop-filter: var(--smu-page-backdrop, none);
+  backdrop-filter: var(--smu-page-backdrop, none);
+}
+
+@media not (prefers-reduced-transparency: reduce) {
+  :is(html, body)[data-theme='glass'] :is(.subtitle-upload-page, .smu-mobile-page) {
+    --smu-page-backdrop: var(--glass-native-surface-backdrop-filter, none);
+  }
+}
