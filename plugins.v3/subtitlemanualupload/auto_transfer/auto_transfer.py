@@ -6,7 +6,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from ..online_subtitles.catalog import AVAILABLE_ONLINE_PROVIDER_IDS
 
 from .auto_transfer_processor import AutoTransferProcessor, AutoTransferProcessorCollaborators
-from .auto_transfer_queue import AutoTransferQueue
+from .auto_transfer_queue import AutoTransferPersistenceError, AutoTransferQueue
 from .auto_transfer_rate_limit import AutoTransferRateLimiter
 from .auto_transfer_season import AutoTransferSeasonCache, AutoTransferSeasonCollaborators
 from .auto_transfer_write import AutoTransferWriteCollaborators, AutoTransferWriteStrategy
@@ -325,6 +325,7 @@ class AutoTransferService:
         with owner._transfer_auto_lock:
             if getattr(owner, "_auto_transfer_stopping", False):
                 return
+            owner._auto_transfer_wakeup.set()
             worker = owner._auto_transfer_worker
             if worker and worker.is_alive():
                 return
@@ -335,6 +336,11 @@ class AutoTransferService:
             )
             owner._auto_transfer_worker = worker
             worker.start()
+
+    def start(self) -> None:
+        self._queue.restore()
+        if self._owner._enabled and self._queue.summary()["active"]:
+            self.ensure_transfer_auto_worker()
 
     def update_auto_transfer_task(self, task_id: str, **updates: Any) -> None:
         self._queue.update_task(task_id, **updates)
@@ -363,22 +369,36 @@ class AutoTransferService:
     def auto_transfer_queue_loop(self) -> None:
         owner = self._owner
         while True:
-            batch, wait_seconds = owner._claim_next_auto_transfer_batch()
+            owner._auto_transfer_wakeup.clear()
+            try:
+                self._queue.flush_pending()
+                batch, wait_seconds = owner._claim_next_auto_transfer_batch()
+            except AutoTransferPersistenceError as exc:
+                self._logger.error("[SubtitleManualUpload] %s；保留任务并稍后重试保存", exc)
+                if owner._auto_transfer_stopping:
+                    return
+                owner._auto_transfer_wakeup.wait(1.0)
+                continue
             if wait_seconds < 0:
                 return
             if not batch:
-                self._time.sleep(max(0.2, wait_seconds))
+                owner._auto_transfer_wakeup.wait(max(0.2, wait_seconds))
                 continue
             try:
                 owner._process_transfer_auto_task_batch(batch)
+            except AutoTransferPersistenceError as exc:
+                # The processor already ran. Flush the existing result next time;
+                # rerunning this batch could submit the same AI job twice.
+                self._logger.error("[SubtitleManualUpload] %s；等待保存处理结果", exc)
+                owner._auto_transfer_wakeup.wait(1.0)
             except Exception as exc:
                 self._logger.warning("[SubtitleManualUpload] 入库自动字幕队列批次失败: %s", exc)
-                for task in batch:
-                    owner._update_auto_transfer_task(
-                        task["id"],
-                        status="failed",
-                        message=f"入库自动字幕处理异常: {exc}",
-                    )
+                try:
+                    self._queue.finish_tasks({task["id"]: {
+                        "status": "failed", "reason": f"入库自动字幕处理异常: {exc}",
+                    } for task in batch})
+                except AutoTransferPersistenceError as save_error:
+                    self._logger.error("[SubtitleManualUpload] %s；已保留整个批次失败结果", save_error)
 
     def auto_search_keywords_for_entry(self, entry: Dict[str, Any], target: Dict[str, Any]) -> List[str]:
         return self._processor.search_keywords_for_entry(entry, target)
@@ -514,20 +534,14 @@ class AutoTransferService:
                 )
                 for entry in entries
             }
+        task_results = {}
         for task in tasks:
             entry = task.get("entry") or {}
             result = results.get(self._auto_task_result_key(entry)) or {
                 "status": "failed",
                 "reason": "入库自动字幕任务没有返回结果",
             }
-            status = result.get("status") if result.get("status") in {"completed", "written", "skipped", "failed", "ai_submitted"} else "completed"
-            public_status = "completed" if status in {"written", "ai_submitted"} else status
-            owner._update_auto_transfer_task(
-                task["id"],
-                status=public_status,
-                message=result.get("reason") or result.get("status") or public_status,
-                result=result,
-            )
+            task_results[task["id"]] = result
             self._logger.info(
                 "[SubtitleManualUpload] 入库自动字幕处理完成 target=%s strategy=%s status=%s reason=%s",
                 result.get("target") or entry.get("target_label") or entry.get("filename"),
@@ -535,6 +549,8 @@ class AutoTransferService:
                 result.get("status"),
                 result.get("reason", ""),
             )
+
+        self._queue.finish_tasks(task_results)
 
     def process_transfer_auto_subtitles(self, entries: List[Dict[str, Any]]) -> None:
         owner = self._owner

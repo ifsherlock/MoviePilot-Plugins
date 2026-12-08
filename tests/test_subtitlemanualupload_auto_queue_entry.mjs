@@ -25,6 +25,7 @@ try {
     for (const [summary, expected] of [
       [{}, '暂无自动入库任务'],
       [{ pending: 2 }, '2 个排队'],
+      [{ retry_wait: 2, active: 2 }, '2 个等待重试'],
       [{ completed: 3 }, '3 个完成'],
       [{ failed: 1 }, '1 个失败'],
     ]) {
@@ -45,7 +46,24 @@ try {
       const buttons = [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map(match => match[1])
       assert.ok(buttons.some(text => text.includes(`自动入库队列 · ${expected}`)), `${variant}: ${expected}`)
     }
-    console.log(`${variant}: queue entry rendered for empty, pending, completed and failed states`)
+    const { default: QueueDialog } = await server.ssrLoadModule(`${base}/components/AutoTransferQueueDialog.vue`)
+    const app = createSSRApp(QueueDialog, {
+      modelValue: true,
+      autoTransferQueue: { summary: { persistence_error: '自动入库队列保存失败：temporary storage failure' } },
+      autoQueueTasks: [{ id: 'waiting', status: 'retry_wait', target_label: 'Movie',
+        message: '未找到字幕；等待自动重试', next_run_at: '2026-12-09 12:00', auto_retry_count: 1 }],
+    })
+    for (const name of ['VDialog', 'VCard', 'VCardTitle', 'VCardText', 'VBtn', 'VTooltip', 'VDivider', 'VAlert']) {
+      app.component(name, { setup: (_, { slots }) => () => h('div', null,
+        slots.activator ? slots.activator({ props: {} }) : slots.default?.()) })
+    }
+    const dialogHtml = await renderToString(app)
+    assert.ok(dialogHtml.includes('自动入库队列保存失败：temporary storage failure'), `${variant}: persistence error is visible`)
+    assert.ok(dialogHtml.includes('等待自动重试'))
+    assert.ok(dialogHtml.includes('2026-12-09 12:00'))
+    assert.ok(dialogHtml.includes('已自动重试 1 次'))
+    assert.ok(!dialogHtml.includes('清空历史'), 'waiting retries are active tasks, not clearable history')
+    console.log(`${variant}: queue entry and delayed retry details rendered`)
   }
 } finally {
   await server.close()

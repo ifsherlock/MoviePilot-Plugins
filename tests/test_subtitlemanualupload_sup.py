@@ -748,22 +748,27 @@ def test_selecting_either_vobsub_file_writes_complete_pair(sup_modules, tmp_path
     simplify.assert_not_called()
 
 
-def test_explicit_vobsub_pair_is_not_duplicated_and_normalizes_language(sup_modules, tmp_path):
+@pytest.mark.parametrize("suffixes", [("chs", "chi"), ("chi", "chs")])
+def test_explicit_vobsub_pair_is_not_duplicated_and_preserves_chs(sup_modules, tmp_path, suffixes):
     uploads = make_vobsub_uploads(tmp_path)
     target = make_target(tmp_path)
     writer, _, _ = make_bitmap_writer(sup_modules, tmp_path)
 
     operations = writer.build_write_operations(
         [
-            {"upload_id": "idx", "target_id": target["id"], "language_suffix": "chs", "ext": ".idx"},
-            {"upload_id": "sub", "target_id": target["id"], "language_suffix": "chi", "ext": ".sub"},
+            {"upload_id": "idx", "target_id": target["id"], "language_suffix": suffixes[0], "ext": ".idx"},
+            {"upload_id": "sub", "target_id": target["id"], "language_suffix": suffixes[1], "ext": ".sub"},
         ],
         uploads,
         {target["id"]: target},
     )
 
     assert len(operations) == 2
-    assert {item["destination_name"] for item in operations} == {"episode-1.chi.idx", "episode-1.chi.sub"}
+    assert {item["destination_name"] for item in operations} == {"episode-1.chs.idx", "episode-1.chs.sub"}
+    writer.write_operations_to_disk(session_dir=tmp_path / "session", operations=operations)
+    media_dir = Path(target["path"]).parent
+    assert (media_dir / "episode-1.chs.idx").read_bytes() == IDX_CONTENT
+    assert (media_dir / "episode-1.chs.sub").read_bytes() == VOBSUB_CONTENT
 
 
 @pytest.mark.parametrize("selected_id", ("idx", "sub"))

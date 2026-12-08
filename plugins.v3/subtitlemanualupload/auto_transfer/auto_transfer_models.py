@@ -3,8 +3,9 @@ from __future__ import annotations
 from typing import Any, Callable, Dict
 
 
-AUTO_TRANSFER_ACTIVE_STATUSES = {"pending", "in_progress"}
-AUTO_TRANSFER_PUBLIC_STATUSES = {"pending", "in_progress", "completed", "skipped", "failed"}
+AUTO_TRANSFER_ACTIVE_STATUSES = {"pending", "retry_wait", "in_progress"}
+AUTO_TRANSFER_PUBLIC_STATUSES = AUTO_TRANSFER_ACTIVE_STATUSES | {"completed", "skipped", "failed"}
+AUTO_TRANSFER_RETRY_REASONS = {"no_subtitle", "search_failed", "download_failed"}
 
 
 def build_auto_transfer_task(
@@ -32,6 +33,7 @@ def build_auto_transfer_task(
         "created_ts": now,
         "updated_ts": now,
         "next_run_ts": 0,
+        "auto_retry_count": 0,
         "result": {},
     }
 
@@ -56,6 +58,6 @@ def public_auto_transfer_task(
     public_task["next_run_at"] = timestamp_iso(public_task.pop("next_run_ts", 0))
     status = public_task.get("status")
     message = str(public_task.get("message") or "")
-    public_task["can_retry"] = status in {"failed", "skipped"}
+    public_task["can_retry"] = status in {"failed", "skipped", "retry_wait"}
     public_task["can_force_low_confidence"] = status == "failed" and "低可信" in message
     return public_task

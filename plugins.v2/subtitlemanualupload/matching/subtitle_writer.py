@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -16,6 +17,15 @@ SessionLoader = Callable[[str], Tuple[Path, Dict[str, Any]]]
 TimelineCacheDir = Callable[[], Path]
 
 
+def normalize_output_language_suffix(value: Any, normalize_language_suffix: NormalizeLanguageSuffix) -> str:
+    normalized = normalize_language_suffix(value)
+    # Language matching treats chs as chi, but an explicit filename choice must survive.
+    tokens = re.split(r"[&+/,]+", str(value or "").strip().lower())
+    if any(token.strip() == "chs" for token in tokens):
+        return "&".join("chs" if part == "chi" else part for part in normalized.split("&"))
+    return normalized
+
+
 def build_destination_name(
     target_entry: Dict[str, Any],
     subtitle_info: Dict[str, Any],
@@ -24,7 +34,7 @@ def build_destination_name(
     normalize_language_suffix: NormalizeLanguageSuffix,
 ) -> str:
     basename = normalize_text(target_entry.get("basename")) or "subtitle"
-    language_suffix = normalize_language_suffix(subtitle_info.get("language_suffix"))
+    language_suffix = normalize_output_language_suffix(subtitle_info.get("language_suffix"), normalize_language_suffix)
     ext = normalize_text(subtitle_info.get("ext")) or ".srt"
     if not ext.startswith("."):
         ext = f".{ext}"
@@ -44,7 +54,7 @@ def expand_vobsub_items(
         return str(upload.get("archive_name", "")).casefold(), stem
 
     expanded = [dict(item) for item in items]
-    for item in items:
+    for item in list(expanded):
         upload = upload_map.get(item.get("upload_id"))
         if not upload:
             continue
@@ -70,6 +80,14 @@ def expand_vobsub_items(
                 for entry in selected
             ):
                 raise http_exception(status_code=400, detail="VobSub 的 IDX/SUB 必须匹配同一目标和语言")
+            # Alias-equivalent tracks still need identical output stems; honor explicit chs on either half.
+            suffixes = [
+                normalize_output_language_suffix(entry.get("language_suffix"), normalize_language_suffix)
+                for entry in [item, *selected]
+            ]
+            pair_suffix = next((suffix for suffix in suffixes if "chs" in suffix.split("&")), suffixes[0])
+            for entry in [item, *selected]:
+                entry["language_suffix"] = pair_suffix
             continue
         expanded.append({**item, "upload_id": companion["upload_id"], "ext": extension})
     return expanded
@@ -119,7 +137,7 @@ def build_write_operations(
         item_ext = normalize_text(item.get("ext")) or upload_info.get("ext") or ".srt"
         if is_bitmap_subtitle(source_path):
             item_ext = source_path.suffix.lower()
-        item_suffix = normalize_language_suffix(item.get("language_suffix"))
+        item_suffix = normalize_output_language_suffix(item.get("language_suffix"), normalize_language_suffix)
         destination_name = build_destination_name_func(
             target_entry,
             {

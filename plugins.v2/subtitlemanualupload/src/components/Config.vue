@@ -25,6 +25,9 @@ const localConfig = ref({
   traditional_to_simplified: false,
   emby_refresh_after_subtitle_write: false,
   auto_search_on_transfer: false,
+  auto_transfer_retry_enabled: false,
+  auto_transfer_retry_interval_hours: 24,
+  auto_transfer_retry_max_attempts: 3,
   auto_skip_chinese_media_on_transfer: true,
   auto_transfer_subtitle_strategy: 'online_then_ai_source',
   trust_transfer_history_paths: false,
@@ -228,6 +231,9 @@ function normalizeConfig(input) {
     traditional_to_simplified: Boolean(input?.traditional_to_simplified),
     emby_refresh_after_subtitle_write: Boolean(input?.emby_refresh_after_subtitle_write),
     auto_search_on_transfer: Boolean(input?.auto_search_on_transfer),
+    auto_transfer_retry_enabled: Boolean(input?.auto_transfer_retry_enabled),
+    auto_transfer_retry_interval_hours: Number(input?.auto_transfer_retry_interval_hours ?? 24),
+    auto_transfer_retry_max_attempts: Number(input?.auto_transfer_retry_max_attempts ?? 3),
     auto_skip_chinese_media_on_transfer: input?.auto_skip_chinese_media_on_transfer !== false,
     auto_transfer_subtitle_strategy: autoStrategy,
     trust_transfer_history_paths: Boolean(input?.trust_transfer_history_paths),
@@ -274,6 +280,13 @@ function saveConfig() {
   const normalized = normalizeConfig(localConfig.value)
   if (normalized.auto_subtitle_language_strict && !normalized.auto_subtitle_language_priority.length) {
     configError.value = '仅接受所选语言时，请至少选择一种语言。'
+    return
+  }
+  if (!Number.isInteger(normalized.auto_transfer_retry_interval_hours)
+      || normalized.auto_transfer_retry_interval_hours < 1 || normalized.auto_transfer_retry_interval_hours > 720
+      || !Number.isInteger(normalized.auto_transfer_retry_max_attempts)
+      || normalized.auto_transfer_retry_max_attempts < 1 || normalized.auto_transfer_retry_max_attempts > 10) {
+    configError.value = '重试间隔请输入 1–720 的整数，最多重试次数请输入 1–10 的整数。'
     return
   }
   if (normalized.opensubtitles_username.includes('@')) {
@@ -365,6 +378,36 @@ onMounted(() => {
               hide-details
             />
             <VSwitch
+              v-model="localConfig.auto_transfer_retry_enabled"
+              label="未成功时自动重试"
+              color="info"
+              hint="未找到字幕或下载失败时重试；中文资源和已有合适字幕不重试。"
+              persistent-hint
+            />
+            <VTextField
+              v-if="localConfig.auto_transfer_retry_enabled"
+              v-model.number="localConfig.auto_transfer_retry_interval_hours"
+              label="重试间隔（小时）"
+              type="number"
+              min="1"
+              max="720"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+            />
+            <VTextField
+              v-if="localConfig.auto_transfer_retry_enabled"
+              v-model.number="localConfig.auto_transfer_retry_max_attempts"
+              label="最多重试次数"
+              type="number"
+              min="1"
+              max="10"
+              hint="不含首次处理"
+              persistent-hint
+              variant="outlined"
+              density="comfortable"
+            />
+            <VSwitch
               v-model="localConfig.auto_skip_chinese_media_on_transfer"
               label="入库自动处理跳过中文资源"
               color="success"
@@ -417,9 +460,10 @@ onMounted(() => {
               v-model="localConfig.auto_multi_subtitle_mode"
               :items="autoMultiSubtitleModes"
               label="自动多字幕处理"
+              :hint="localConfig.auto_multi_subtitle_mode === 'chinese_all' ? '每种中文/双语语言保留一种优选格式；繁转简后合并重复版本；同包有匹配双语时可同时保留所选简中。' : ''"
+              :persistent-hint="localConfig.auto_multi_subtitle_mode === 'chinese_all'"
               variant="outlined"
               density="comfortable"
-              hide-details
             />
             <VSelect
               v-model="localConfig.auto_subtitle_language_priority"

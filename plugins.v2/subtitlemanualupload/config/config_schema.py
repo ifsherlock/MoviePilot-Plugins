@@ -44,6 +44,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "traditional_to_simplified": False,
     "emby_refresh_after_subtitle_write": False,
     "auto_search_on_transfer": False,
+    "auto_transfer_retry_enabled": False,
+    "auto_transfer_retry_interval_hours": 24,
+    "auto_transfer_retry_max_attempts": 3,
     "auto_skip_chinese_media_on_transfer": True,
     "auto_transfer_subtitle_strategy": "online_then_ai_source",
     "trust_transfer_history_paths": False,
@@ -253,6 +256,9 @@ def normalize_plugin_config(
         "traditional_to_simplified": bool(raw_config.get("traditional_to_simplified", False)),
         "emby_refresh_after_subtitle_write": bool(raw_config.get("emby_refresh_after_subtitle_write", False)),
         "auto_search_on_transfer": bool(raw_config.get("auto_search_on_transfer", False)),
+        "auto_transfer_retry_enabled": bool(raw_config.get("auto_transfer_retry_enabled", False)),
+        "auto_transfer_retry_interval_hours": normalize_retry_integer(raw_config, "auto_transfer_retry_interval_hours", 24, 720),
+        "auto_transfer_retry_max_attempts": normalize_retry_integer(raw_config, "auto_transfer_retry_max_attempts", 3, 10),
         "auto_skip_chinese_media_on_transfer": bool(raw_config.get("auto_skip_chinese_media_on_transfer", True)),
         "auto_transfer_subtitle_strategy": normalize_auto_transfer_subtitle_strategy(
             raw_config.get("auto_transfer_subtitle_strategy")
@@ -275,6 +281,17 @@ def normalize_plugin_config(
         "timeline_vad_mode": normalize_timeline_vad_mode(raw_config.get("timeline_vad_mode")),
         "timeline_allow_risky_offset": bool(raw_config.get("timeline_allow_risky_offset", False)),
     }
+
+
+def normalize_retry_integer(config: Dict[str, Any], field: str, default: int, maximum: int) -> int:
+    value = config.get(field, default)
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} 必须为 1 到 {maximum} 的整数") from exc
+    if isinstance(value, bool) or str(value).strip() != str(number) or not 1 <= number <= maximum:
+        raise ValueError(f"{field} 必须为 1 到 {maximum} 的整数")
+    return number
 
 
 def normalize_manual_strm_paths(value: Any) -> List[str]:
@@ -346,6 +363,12 @@ def build_config_form(
                     _col("VSwitch", {"model": "traditional_to_simplified", "label": "写入前繁体转简体"}, md=3),
                     _col("VSwitch", {"model": "emby_refresh_after_subtitle_write", "label": "写入后扫描 Emby 外挂字幕"}, md=3),
                     _col("VSwitch", {"model": "auto_search_on_transfer", "label": "入库后自动搜索匹配字幕"}, md=3),
+                ),
+                _row(
+                    _col("VSwitch", {"model": "auto_transfer_retry_enabled", "label": "未成功时自动重试"}, md=4),
+                    _col("VTextField", {"model": "auto_transfer_retry_interval_hours", "label": "重试间隔（小时）", "type": "number", "min": 1, "max": 720}, md=4),
+                    _col("VTextField", {"model": "auto_transfer_retry_max_attempts", "label": "最多重试次数", "type": "number", "min": 1, "max": 10,
+                                       "hint": "不含首次处理；中文资源和已有合适字幕不重试。", "persistentHint": True}, md=4),
                 ),
                 _row(
                     _col(

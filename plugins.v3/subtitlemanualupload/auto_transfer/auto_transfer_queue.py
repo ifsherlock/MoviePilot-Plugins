@@ -1,15 +1,22 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+import math
+import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .auto_transfer_models import (
     AUTO_TRANSFER_ACTIVE_STATUSES,
     AUTO_TRANSFER_PUBLIC_STATUSES,
+    AUTO_TRANSFER_RETRY_REASONS,
     build_auto_transfer_task,
     is_auto_transfer_task_active,
     public_auto_transfer_task,
 )
+
+
+class AutoTransferPersistenceError(RuntimeError):
+    """The queue snapshot could not be committed to the plugin data store."""
 
 
 class AutoTransferQueue:
@@ -25,23 +32,109 @@ class AutoTransferQueue:
         self._time = time_module
         self._ensure_worker = ensure_worker
         self._rate_status = rate_status or (lambda: {})
+        with owner._transfer_auto_lock:
+            if getattr(owner, "_auto_transfer_wakeup", None) is None:
+                owner._auto_transfer_wakeup = threading.Event()
+
+    def _persist_locked(self) -> None:
+        owner = self._owner
+        owner._auto_transfer_persistence_pending = True
+        try:
+            owner.save_data("auto_transfer_queue", {
+                "version": 1,
+                "tasks": list(owner._auto_transfer_tasks.values()),
+            })
+        except Exception as exc:
+            owner._auto_transfer_persistence_error = f"自动入库队列保存失败：{exc}"
+            raise AutoTransferPersistenceError(owner._auto_transfer_persistence_error) from exc
+        owner._auto_transfer_persistence_pending = False
+        owner._auto_transfer_persistence_error = ""
+        owner._auto_transfer_queue_loaded = True
+
+    def flush_pending(self) -> None:
+        with self._owner._transfer_auto_lock:
+            if getattr(self._owner, "_auto_transfer_persistence_pending", False):
+                self._persist_locked()
+
+    def restore(self) -> None:
+        owner = self._owner
+        with owner._transfer_auto_lock:
+            was_loaded = getattr(owner, "_auto_transfer_queue_loaded", False)
+            previous_tasks = owner._auto_transfer_tasks
+            if not was_loaded:
+                payload = owner.get_data("auto_transfer_queue")
+                tasks = OrderedDict()
+                if payload is not None:
+                    if not isinstance(payload, dict) or payload.get("version") != 1 or not isinstance(payload.get("tasks"), list):
+                        raise ValueError("自动入库队列存储格式无效")
+                    active_keys = set()
+                    for raw in payload["tasks"]:
+                        task = self._restore_task(raw)
+                        if task["id"] in tasks:
+                            raise ValueError("自动入库队列存在重复任务 ID")
+                        if task["status"] in AUTO_TRANSFER_ACTIVE_STATUSES:
+                            if task["entry_key"] in active_keys:
+                                raise ValueError("自动入库队列存在重复活动目标")
+                            active_keys.add(task["entry_key"])
+                        tasks[task["id"]] = task
+                owner._auto_transfer_tasks = tasks
+            for task in owner._auto_transfer_tasks.values():
+                if task["status"] == "retry_wait" and not owner._auto_transfer_retry_enabled:
+                    task.update(status="failed", active=False, next_run_ts=0,
+                                message=f"{task.get('result', {}).get('reason', '处理未成功')}；自动重试已关闭")
+                elif task["status"] == "retry_wait" and task["auto_retry_count"] >= owner._auto_transfer_retry_max_attempts:
+                    task.update(status="failed", active=False, next_run_ts=0, message="自动重试次数已用尽")
+            owner._auto_transfer_stopping = not owner._enabled
+            self.trim_locked()
+            try:
+                self._persist_locked()
+            except AutoTransferPersistenceError:
+                if not was_loaded:
+                    owner._auto_transfer_tasks = previous_tasks
+                    owner._auto_transfer_persistence_pending = False
+                owner._auto_transfer_stopping = True
+                raise
+
+    def _restore_task(self, raw: Any) -> Dict[str, Any]:
+        if not isinstance(raw, dict) or not isinstance(raw.get("entry"), dict):
+            raise ValueError("自动入库队列任务内容无效")
+        task = self._owner._json_clone(raw)
+        for field in ("id", "entry_key", "group_key"):
+            if not isinstance(task.get(field), str) or not task[field]:
+                raise ValueError(f"自动入库队列任务 {field} 无效")
+        if task.get("status") not in AUTO_TRANSFER_PUBLIC_STATUSES or not isinstance(task.get("result", {}), dict):
+            raise ValueError("自动入库队列任务状态无效")
+        for field in ("created_ts", "updated_ts", "next_run_ts"):
+            value = task.get(field, 0)
+            if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"自动入库队列任务 {field} 无效")
+            task[field] = value
+        count = task.get("auto_retry_count", 0)
+        if type(count) is not int or count < 0:
+            raise ValueError("自动入库队列任务重试次数无效")
+        task["auto_retry_count"] = count
+        if task["status"] == "in_progress":
+            task.update(status="pending", next_run_ts=0, message="等待恢复中断的自动入库任务")
+        task["active"] = task["status"] in AUTO_TRANSFER_ACTIVE_STATUSES
+        return task
 
     def stop(self) -> None:
         owner = self._owner
         with owner._transfer_auto_lock:
             owner._auto_transfer_stopping = True
-            tasks = owner._auto_transfer_tasks or OrderedDict()
-            now = self._time.time()
-            for task in tasks.values():
-                if task.get("status") == "pending":
-                    task["status"] = "skipped"
-                    task["active"] = False
-                    task["next_run_ts"] = 0
-                    task["updated_ts"] = now
-                    task["message"] = "服务已停止，未继续处理新任务"
+            owner._auto_transfer_wakeup.set()
             worker = owner._auto_transfer_worker
-            if not worker or not worker.is_alive():
+        # The host may construct a new plugin immediately after stop returns.
+        # Wait outside the task lock so the old worker can commit its result first.
+        if worker is threading.current_thread():
+            raise RuntimeError("自动入库工作线程不能自行停止服务")
+        if worker:
+            worker.join()
+        with owner._transfer_auto_lock:
+            if owner._auto_transfer_worker is worker:
                 owner._auto_transfer_worker = None
+            if getattr(owner, "_auto_transfer_queue_loaded", False) and getattr(owner, "_auto_transfer_persistence_pending", False):
+                self._persist_locked()
 
     def transfer_key(self, entry: Dict[str, Any]) -> str:
         owner = self._owner
@@ -117,6 +210,8 @@ class AutoTransferQueue:
         now = self._time.time()
         queued = 0
         with owner._transfer_auto_lock:
+            if owner._auto_transfer_stopping:
+                return 0, len(entries or [])
             active_keys = {
                 owner._normalize_text(task.get("entry_key"))
                 for task in (owner._auto_transfer_tasks or OrderedDict()).values()
@@ -139,6 +234,8 @@ class AutoTransferQueue:
                 active_keys.add(entry_key)
                 queued += 1
             self.trim_locked()
+            if queued:
+                self._persist_locked()
         if queued and self._ensure_worker:
             self._ensure_worker()
         return queued, skipped
@@ -156,12 +253,46 @@ class AutoTransferQueue:
                 task["next_run_ts"] = 0
             owner._auto_transfer_tasks.move_to_end(task_id)
             self.trim_locked()
+            self._persist_locked()
+
+    def finish_task(self, task_id: str, result: Dict[str, Any]) -> None:
+        self.finish_tasks({task_id: result})
+
+    def finish_tasks(self, results: Dict[str, Dict[str, Any]]) -> None:
+        with self._owner._transfer_auto_lock:
+            for task_id, result in results.items():
+                self._set_result_locked(task_id, result)
+            self.trim_locked()
+            self._persist_locked()
+
+    def _set_result_locked(self, task_id: str, result: Dict[str, Any]) -> None:
+        owner = self._owner
+        task = owner._auto_transfer_tasks.get(task_id)
+        if not task:
+            return
+        status = result.get("status")
+        if status in {"written", "ai_submitted"}:
+            status = "completed"
+        if status not in {"completed", "skipped", "failed"}:
+            result = {"status": "failed", "reason": f"自动入库返回未知状态：{status}"}
+            status = "failed"
+        now = self._time.time()
+        message = result.get("reason") or {"completed": "处理完成", "skipped": "已跳过", "failed": "处理失败"}[status]
+        task.update(status=status, active=False, result=result, message=message, updated_ts=now, next_run_ts=0)
+        if status == "failed" and result.get("reason_code") in AUTO_TRANSFER_RETRY_REASONS and owner._auto_transfer_retry_enabled:
+            if task.get("auto_retry_count", 0) < owner._auto_transfer_retry_max_attempts:
+                task.update(status="retry_wait", active=True,
+                            next_run_ts=now + owner._auto_transfer_retry_interval_hours * 3600,
+                            message=f"{message}；等待自动重试")
+            else:
+                task["message"] = f"{message}；自动重试次数已用尽"
+        owner._auto_transfer_tasks.move_to_end(task_id)
 
     def retry_task(self, task_id: str, *, force_low_confidence: bool = False) -> bool:
         owner = self._owner
         with owner._transfer_auto_lock:
             task = (owner._auto_transfer_tasks or OrderedDict()).get(task_id)
-            if not task or task.get("status") not in {"failed", "skipped"}:
+            if owner._auto_transfer_stopping or not task or task.get("status") not in {"failed", "skipped", "retry_wait"}:
                 return False
             if force_low_confidence and not (
                 task.get("status") == "failed" and "低可信" in str(task.get("message") or "")
@@ -169,6 +300,10 @@ class AutoTransferQueue:
                 return False
             entry = owner._json_clone(task.get("entry") or {})
             if not entry:
+                return False
+            entry_key = self.entry_key(entry)
+            if any(other.get("entry_key") == entry_key and other.get("status") in AUTO_TRANSFER_ACTIVE_STATUSES
+                   for other_id, other in owner._auto_transfer_tasks.items() if other_id != task_id):
                 return False
             if force_low_confidence:
                 entry["_force_timeline_write"] = True
@@ -178,7 +313,8 @@ class AutoTransferQueue:
             task.update(
                 {
                     "entry": entry,
-                    "group_key": task.get("entry_key") if force_low_confidence else task.get("group_key"),
+                    "entry_key": entry_key,
+                    "group_key": entry_key if force_low_confidence else self.group_key(entry),
                     "status": "pending",
                     "active": True,
                     "message": "等待重新处理自动入库字幕",
@@ -189,6 +325,7 @@ class AutoTransferQueue:
                 }
             )
             owner._auto_transfer_tasks.move_to_end(task_id)
+            self._persist_locked()
         if self._ensure_worker:
             self._ensure_worker()
         return True
@@ -203,6 +340,8 @@ class AutoTransferQueue:
             ]
             for task_id in removable:
                 owner._auto_transfer_tasks.pop(task_id, None)
+            if removable:
+                self._persist_locked()
         return len(removable)
 
     def claim_next_batch(self) -> Tuple[List[Dict[str, Any]], float]:
@@ -214,33 +353,50 @@ class AutoTransferQueue:
             pending = [
                 task
                 for task in (owner._auto_transfer_tasks or OrderedDict()).values()
-                if task.get("status") == "pending"
+                if task.get("status") in {"pending", "retry_wait"}
             ]
             if not pending:
                 owner._auto_transfer_worker = None
                 return [], -1
-            first = pending[0]
+            now = self._time.time()
+            due = [task for task in pending if float(task.get("next_run_ts") or 0) <= now]
+            if not due:
+                return [], min(60.0, min(float(task["next_run_ts"]) for task in pending) - now)
+            first = due[0]
             group_key = owner._normalize_text(first.get("group_key"))
-            group = [task for task in pending if owner._normalize_text(task.get("group_key")) == group_key]
+            group = [task for task in due if owner._normalize_text(task.get("group_key")) == group_key]
             is_tv_group = owner._normalize_text(first.get("media_type")) == "tv"
             if is_tv_group:
                 newest = max(float(task.get("created_ts") or 0) for task in group)
                 wait_seconds = owner._auto_transfer_queue_debounce_seconds - (self._time.time() - newest)
                 if wait_seconds > 0:
                     for task in group:
-                        task["next_run_ts"] = self._time.time() + wait_seconds
-                        task["message"] = "等待同季入库事件聚合"
+                        if task["status"] == "pending":
+                            task["next_run_ts"] = now + wait_seconds
+                            task["message"] = "等待同季入库事件聚合"
                     return [], min(wait_seconds, 1.0)
                 batch = group
             else:
                 batch = [first]
             now = self._time.time()
+            previous = [owner._json_clone(task) for task in batch]
             for task in batch:
+                if task["status"] == "retry_wait":
+                    task["auto_retry_count"] = task.get("auto_retry_count", 0) + 1
                 task["status"] = "in_progress"
                 task["active"] = True
                 task["message"] = "入库自动字幕处理中"
                 task["updated_ts"] = now
                 task["next_run_ts"] = 0
+            try:
+                self._persist_locked()
+            except AutoTransferPersistenceError:
+                # Nothing was handed to the processor; preserve the retry budget and
+                # deadline so a storage outage cannot strand a task in progress.
+                for task, original in zip(batch, previous):
+                    task.clear()
+                    task.update(original)
+                raise
             return [owner._json_clone(task) for task in batch], 0
 
     def summary(self) -> Dict[str, Any]:
@@ -250,6 +406,7 @@ class AutoTransferQueue:
             worker_alive = bool(owner._auto_transfer_worker and owner._auto_transfer_worker.is_alive())
         summary = {
             "pending": 0,
+            "retry_wait": 0,
             "in_progress": 0,
             "completed": 0,
             "skipped": 0,
@@ -257,6 +414,7 @@ class AutoTransferQueue:
             "active": 0,
             "total": len(tasks),
             "worker_alive": worker_alive,
+            "persistence_error": getattr(owner, "_auto_transfer_persistence_error", ""),
         }
         for task in tasks:
             status = task.get("status")

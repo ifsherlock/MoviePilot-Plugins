@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from test_v3_plugin_adaptation import _class_name_and_version
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,7 +25,9 @@ def test_v3_manual_strm_config_and_manifest_are_consistent():
     assert "MetaInfoPath(path, force_video=True)" in factory
     assert "build_media_key=build_media_key" in factory
     assert '"origin": "manual_strm"' in (ROOT / "plugins.v3/subtitlemanualupload/catalog/manual_strm.py").read_text(encoding="utf-8-sig")
-    assert package["version"] == "1.2.17"
+    assert _class_name_and_version(ROOT / "plugins.v3/subtitlemanualupload/__init__.py") == (
+        "SubtitleManualUpload", package["version"],
+    )
     assert index["SubtitleManualUpload"]["version"] == package["version"]
     assert "manual_strm_enabled" in owner
 

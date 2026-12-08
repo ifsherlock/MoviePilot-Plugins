@@ -38,7 +38,7 @@ defineEmits([
         </div>
         <div class="online-title-actions">
           <VBtn
-            v-if="autoQueueTasks.some(task => !['pending', 'in_progress'].includes(task.status))"
+            v-if="autoQueueTasks.some(task => !['pending', 'in_progress', 'retry_wait'].includes(task.status))"
             variant="text"
             color="error"
             prepend-icon="mdi-delete-sweep-outline"
@@ -60,6 +60,9 @@ defineEmits([
       </VCardTitle>
       <VDivider />
       <VCardText>
+        <VAlert v-if="autoTransferQueue.summary?.persistence_error" type="error" variant="tonal">
+          {{ autoTransferQueue.summary.persistence_error }}
+        </VAlert>
         <div class="auto-queue-rates">
           <span
             v-for="(rate, provider) in autoTransferQueue.rate_limits || {}"
@@ -83,6 +86,7 @@ defineEmits([
                 </template>
               </VTooltip>
               <small v-if="task.next_run_at">下次 {{ task.next_run_at }}</small>
+              <small v-if="task.auto_retry_count || task.status === 'retry_wait'">已自动重试 {{ task.auto_retry_count || 0 }} 次</small>
             </div>
             <div v-if="task.can_retry" class="auto-queue-actions">
               <VBtn
@@ -211,6 +215,7 @@ defineEmits([
   border: 1px solid rgba(var(--v-theme-error), 0.30);
 }
 
+.auto-queue-retry_wait,
 .auto-queue-in_progress,
 .auto-queue-pending {
   border: 1px solid rgba(var(--v-theme-warning), 0.30);
