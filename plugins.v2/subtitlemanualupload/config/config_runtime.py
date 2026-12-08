@@ -26,6 +26,9 @@ RUNTIME_CONFIG_FIELDS = (
     ("_traditional_to_simplified", "traditional_to_simplified"),
     ("_emby_refresh_after_subtitle_write", "emby_refresh_after_subtitle_write"),
     ("_auto_search_on_transfer", "auto_search_on_transfer"),
+    ("_auto_transfer_retry_enabled", "auto_transfer_retry_enabled"),
+    ("_auto_transfer_retry_interval_hours", "auto_transfer_retry_interval_hours"),
+    ("_auto_transfer_retry_max_attempts", "auto_transfer_retry_max_attempts"),
     ("_auto_skip_chinese_media_on_transfer", "auto_skip_chinese_media_on_transfer"),
     ("_auto_transfer_subtitle_strategy", "auto_transfer_subtitle_strategy"),
     ("_trust_transfer_history_paths", "trust_transfer_history_paths"),
@@ -49,6 +52,9 @@ CLASS_RUNTIME_CONFIG_FIELDS = (
     "_traditional_to_simplified",
     "_emby_refresh_after_subtitle_write",
     "_auto_search_on_transfer",
+    "_auto_transfer_retry_enabled",
+    "_auto_transfer_retry_interval_hours",
+    "_auto_transfer_retry_max_attempts",
     "_auto_skip_chinese_media_on_transfer",
     "_auto_transfer_subtitle_strategy",
     "_trust_transfer_history_paths",
@@ -103,11 +109,13 @@ def reset_runtime_state(owner: Any) -> None:
     owner._match_history_refresh_lock = threading.Lock()
     owner._match_history_build_lock = threading.Lock()
     owner._timeline_tasks = OrderedDict()
-    owner._transfer_auto_recent = {}
-    owner._transfer_auto_lock = threading.Lock()
-    owner._auto_transfer_tasks = OrderedDict()
-    owner._auto_transfer_worker = None
-    owner._auto_transfer_stopping = False
+    # A config reload must not replace the queue underneath a live worker.
+    if "_auto_transfer_tasks" not in vars(owner):
+        owner._transfer_auto_recent = {}
+        owner._transfer_auto_lock = threading.Lock()
+        owner._auto_transfer_tasks = OrderedDict()
+        owner._auto_transfer_worker = None
+        owner._auto_transfer_stopping = False
     owner._auto_season_package_cache = OrderedDict()
     owner._cache_refreshing = False
     owner._cache_refresh_started_at = ""
@@ -125,6 +133,9 @@ def build_save_config_payload(owner: Any) -> dict[str, Any]:
         "traditional_to_simplified": owner._traditional_to_simplified,
         "emby_refresh_after_subtitle_write": owner._emby_refresh_after_subtitle_write,
         "auto_search_on_transfer": owner._auto_search_on_transfer,
+        "auto_transfer_retry_enabled": owner._auto_transfer_retry_enabled,
+        "auto_transfer_retry_interval_hours": owner._auto_transfer_retry_interval_hours,
+        "auto_transfer_retry_max_attempts": owner._auto_transfer_retry_max_attempts,
         "auto_skip_chinese_media_on_transfer": owner._auto_skip_chinese_media_on_transfer,
         "auto_transfer_subtitle_strategy": owner._auto_transfer_subtitle_strategy,
         "trust_transfer_history_paths": owner._trust_transfer_history_paths,

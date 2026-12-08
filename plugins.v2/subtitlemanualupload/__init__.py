@@ -164,7 +164,7 @@ class SubtitleManualUpload(_PluginBase):
     plugin_name = "海拉鲁字幕大师"
     plugin_desc = "脱胎自 ChineseSubFinder，支持字幕搜索、上传、匹配、改名与智能调轴。"
     plugin_icon = "https://raw.githubusercontent.com/ifsherlock/MoviePilot-Plugins/main/icons/hyrule-subtitle-master.png"
-    plugin_version = "0.1.102"
+    plugin_version = "0.1.103"
     plugin_author = "ifsherlock"
     author_url = "https://github.com/ifsherlock"
     plugin_config_prefix = "subtitlemanualupload_"
@@ -208,6 +208,9 @@ class SubtitleManualUpload(_PluginBase):
     _ai_link_enabled = True
     _traditional_to_simplified = False
     _auto_search_on_transfer = False
+    _auto_transfer_retry_enabled = False
+    _auto_transfer_retry_interval_hours = 24
+    _auto_transfer_retry_max_attempts = 3
     _auto_skip_chinese_media_on_transfer = True
     _auto_transfer_subtitle_strategy = "online_then_ai_source"
     _auto_search_min_score = 20
@@ -317,6 +320,7 @@ class SubtitleManualUpload(_PluginBase):
         self._save_config()
         self._prepare_rar_dependency()
         self.services.upload_session().cleanup_old_sessions()
+        self.services.auto_transfer().start()
         self.services.manual_strm_monitor().start()
 
     def get_state(self) -> bool:

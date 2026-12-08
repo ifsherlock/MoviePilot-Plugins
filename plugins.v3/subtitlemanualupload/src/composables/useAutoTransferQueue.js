@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 
 const EMPTY_AUTO_TRANSFER_QUEUE = {
-  summary: { total: 0, active: 0, pending: 0, in_progress: 0, completed: 0, skipped: 0, failed: 0 },
+  summary: { total: 0, active: 0, pending: 0, retry_wait: 0, in_progress: 0, completed: 0, skipped: 0, failed: 0 },
   tasks: [],
   rate_limits: {},
   season_package_cache: [],
@@ -36,6 +36,7 @@ export function useAutoTransferQueue({
     const parts = []
     if (autoQueueSummary.value.in_progress) parts.push(`${autoQueueSummary.value.in_progress} 个处理中`)
     if (autoQueueSummary.value.pending) parts.push(`${autoQueueSummary.value.pending} 个排队`)
+    if (autoQueueSummary.value.retry_wait) parts.push(`${autoQueueSummary.value.retry_wait} 个等待重试`)
     if (autoQueueSummary.value.failed) parts.push(`${autoQueueSummary.value.failed} 个失败`)
     if (autoQueueSummary.value.completed) parts.push(`${autoQueueSummary.value.completed} 个完成`)
     if (autoQueueSummary.value.skipped) parts.push(`${autoQueueSummary.value.skipped} 个跳过`)
@@ -58,7 +59,7 @@ export function useAutoTransferQueue({
     if (!autoQueueActive.value) return
     autoQueueTimer = setTimeout(() => {
       loadAutoTransferQueue()
-    }, 3000)
+    }, (autoQueueSummary.value.pending || autoQueueSummary.value.in_progress) ? 3000 : 60000)
   }
 
   async function loadAutoTransferQueue() {

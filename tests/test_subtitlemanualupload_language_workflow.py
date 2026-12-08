@@ -140,7 +140,7 @@ def serve_zip(workflow, content, titles=("Show 双语",)):
 
 @pytest.mark.parametrize("strict", [False, True])
 @pytest.mark.parametrize("mode", ["best", "chinese_all", "all"])
-def test_selected_bilingual_zip_writes_only_required_pair(workflow, tmp_path, mode, strict):
+def test_selected_bilingual_zip_keeps_selected_single_language_in_multi_mode(workflow, tmp_path, mode, strict):
     workflow.owner._auto_subtitle_language_strict = strict
     workflow.owner._auto_subtitle_language_priority = ["chi&eng", "chi"]
     workflow.owner._auto_multi_subtitle_mode = mode
@@ -149,7 +149,10 @@ def test_selected_bilingual_zip_writes_only_required_pair(workflow, tmp_path, mo
     serve_zip(workflow, subtitle_zip(languages=("chi.jp", "chi", "chi.eng")), ("Show 中日双语", "Show 双语"))
     result = workflow.processor.process_entry(entry)
     assert result["status"] == "written", result
-    assert [path.name for path in tmp_path.glob("*.srt")] == ["Show.S01E01.chi&eng.srt"]
+    expected = {"Show.S01E01.chi&eng.srt"}
+    if mode != "best":
+        expected.add("Show.S01E01.chi.srt")
+    assert {path.name for path in tmp_path.glob("*.srt")} == expected
     assert "Hello there." in (tmp_path / "Show.S01E01.chi&eng.srt").read_text(encoding="utf-8")
     assert workflow.online.download.call_args.args[0][0]["title"] == "Show 双语"
     workflow.ai.assert_not_called()
@@ -163,12 +166,13 @@ def test_required_pair_no_match_never_writes_or_submits_ai(workflow, tmp_path, s
     workflow.owner._auto_transfer_subtitle_strategy = strategy
     serve_zip(workflow, subtitle_zip(languages=("chi.jp", "chi")))
     result = workflow.processor.process_entry(entry_for(tmp_path))
-    assert result["status"] == "skipped"
+    assert result["status"] == "failed"
     assert list(tmp_path.glob("*.srt")) == []
     workflow.ai.assert_not_called()
     if strategy == "ai_source_only":
         workflow.online.search.assert_not_called()
     else:
+        assert result["reason_code"] == "no_subtitle"
         assert "语言要求" in result["reason"]
 
 
@@ -202,7 +206,8 @@ def test_season_cache_rechecks_language_after_restart_and_preference_change(work
     assert len(list(tmp_path.glob("*.chi&eng.srt"))) == 2
     workflow.owner._auto_subtitle_language_priority = ["chi&kr"]
     unmatched = workflow.season.write_from_cache(entries)
-    assert unmatched["status"] == "skipped"
+    assert unmatched["status"] == "failed"
+    assert unmatched["reason_code"] == "no_subtitle"
     assert list(tmp_path.glob("*.chi&kr.srt")) == []
     workflow.online.download.assert_called_once()
     workflow.ai.assert_not_called()

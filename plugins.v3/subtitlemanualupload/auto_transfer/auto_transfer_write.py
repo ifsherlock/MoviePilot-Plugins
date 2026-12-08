@@ -53,6 +53,9 @@ class AutoTransferWriteStrategy:
             except Exception:
                 raw_bytes = b""
             language_profile = self._collaborators.detect_language_profile(prepared.get("source_name", ""), raw_bytes)
+            output_suffix = language_profile["suffix"]
+            if getattr(owner, "_traditional_to_simplified", False) and not is_bitmap_subtitle(prepared["stored_path"], raw_bytes):
+                output_suffix = "&".join(dict.fromkeys("chi" if part == "cht" else part for part in output_suffix.split("&")))
             items.append(
                 {
                     "upload_id": prepared["upload_id"],
@@ -62,6 +65,7 @@ class AutoTransferWriteStrategy:
                     "target_id": suggest_target_id(prepared, targets, extract_episode_hint=owner._extract_episode_hint),
                     "detected_label": language_profile["label"],
                     "language_suffix": language_profile["suffix"],
+                    "output_language_suffix": output_suffix,
                     "online_source": prepared.get("online_source", ""),
                     "translation_source": prepared.get("translation_source", "unknown"),
                 }
@@ -80,15 +84,14 @@ class AutoTransferWriteStrategy:
             return []
 
         mode = normalize_auto_multi_subtitle_mode(getattr(owner, "_auto_multi_subtitle_mode", "best"))
+        priority = getattr(owner, "_auto_subtitle_language_priority", None)
         required = required_auto_languages(
-            getattr(owner, "_auto_subtitle_language_priority", None),
+            priority,
             strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
         )
         target_lookup = {item.get("id"): item for item in targets if item.get("id")}
         grouped: Dict[str, List[Dict[str, Any]]] = {}
         for item in items:
-            if required is not None and not language_matches_preferences(item.get("language_suffix"), required):
-                continue
             target_id = owner._normalize_text(item.get("target_id"))
             if not target_id:
                 continue
@@ -96,7 +99,21 @@ class AutoTransferWriteStrategy:
 
         selected: List[Dict[str, Any]] = []
         for target_id, group in grouped.items():
+            if required is not None:
+                required_items = [item for item in group if language_matches_preferences(item.get("language_suffix"), required)]
+                if not required_items:
+                    continue
+                # A selected bilingual pair remains required; multi mode may also keep selected single languages.
+                group = required_items if mode == "best" else [
+                    item for item in group if language_matches_preferences(item.get("language_suffix"), priority)
+                ]
             sorted_group = sorted(group, key=self.subtitle_preference_sort_key)
+            if mode == "chinese_all":
+                # Use traditional text only as a fallback when both scripts produce the same language.
+                sorted_group = sorted(
+                    sorted_group,
+                    key=lambda item: item["language_suffix"] != item["output_language_suffix"],
+                )
             chinese_group = [item for item in sorted_group if is_chinese_language_suffix(item.get("language_suffix"))]
             foreign_group = [item for item in sorted_group if not is_chinese_language_suffix(item.get("language_suffix"))]
             if mode == "all":
@@ -109,7 +126,10 @@ class AutoTransferWriteStrategy:
             seen_destinations = set()
             target = target_lookup.get(target_id)
             for item in chosen:
-                if target:
+                item = {**item, "language_suffix": item["output_language_suffix"]}
+                if mode == "chinese_all":
+                    destination_key = "&".join(sorted(item["language_suffix"].split("&")))
+                elif target:
                     destination_key = owner._subtitle_writer().build_destination_name(target, item)
                 else:
                     destination_key = f"{target_id}|{item.get('source_name')}"
@@ -137,20 +157,15 @@ class AutoTransferWriteStrategy:
             for item in self._collaborators.select_subtitle_items(prepared_uploads, targets)
             if owner._normalize_text(item.get("target_id")) in target_entry_map
         ]
-        used_targets = {owner._normalize_text(item.get("target_id")) for item in chosen_items}
         if not chosen_items:
             return {
-                "status": "skipped",
+                "status": "failed",
+                "reason_code": "no_subtitle",
                 "reason": "下载包中没有符合语言要求且匹配目标的字幕",
                 "written_by_target": {},
                 "prepared_count": len(prepared_uploads),
             }
 
-        missing_target_ids = [
-            target_id
-            for target_id in target_entry_map
-            if target_id not in used_targets
-        ]
         direct_items = []
         foreign_items = []
         for item in chosen_items:
@@ -215,15 +230,32 @@ class AutoTransferWriteStrategy:
                 if target_id and target_id in added_target_ids:
                     ai_by_target[target_id] = fixed_item
 
-        total_completed = len(written_by_target) + len(ai_by_target)
-        coverage_complete = not missing_target_ids and total_completed >= len(target_entry_map)
+        completed_target_ids = set(written_by_target) | set(ai_by_target)
+        total_completed = len(completed_target_ids)
+        missing_target_ids = [target_id for target_id in target_entry_map if target_id not in completed_target_ids]
+        coverage_complete = not missing_target_ids
         ai_failed_count = len((ai_submit_result or {}).get("failed") or [])
         ai_skipped_count = len((ai_submit_result or {}).get("skipped") or [])
         reason = "" if coverage_complete else f"整季包覆盖 {total_completed}/{len(target_entry_map)} 集"
         if not ai_by_target and (ai_failed_count or ai_skipped_count):
             reason = f"AI 字幕任务未新增，跳过 {ai_skipped_count} 个，失败 {ai_failed_count} 个"
+        status, reason_code = "written", ""
+        if not total_completed:
+            if foreign_items:
+                status, reason_code = "failed", "ai_submit_failed"
+                if ai_failed_count:
+                    detail = ((ai_submit_result or {}).get("failed") or [{}])[0].get("reason")
+                    reason = f"{reason}：{detail}" if detail else reason
+                elif ai_skipped_count:
+                    status, reason_code = "skipped", "ai_skipped"
+                else:
+                    reason = "AI 字幕提交未返回匹配目标的新增任务"
+            else:
+                status, reason_code = "failed", "write_failed"
+                reason = "字幕写入未返回任何成功结果"
         return {
-            "status": "written" if total_completed else "skipped",
+            "status": status,
+            "reason_code": reason_code,
             "reason": reason,
             "result": (selected_result or {}).get("title"),
             "provider": (selected_result or {}).get("provider"),

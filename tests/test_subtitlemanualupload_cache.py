@@ -27,6 +27,14 @@ def load_plugin_module():
             self.detail = detail
 
     class PluginBase:
+        def get_data(self, key):
+            return json.loads(json.dumps(getattr(self, "_stored_data", {}).get(key)))
+
+        def save_data(self, key, value):
+            if not hasattr(self, "_stored_data"):
+                self._stored_data = {}
+            self._stored_data[key] = json.loads(json.dumps(value))
+
         def get_data_path(self):
             return root / ".tmp-test-data"
 
@@ -3900,7 +3908,7 @@ def test_stop_service_uses_auto_transfer_service_directly():
     assert captured["stopped"] is True
 
 
-def test_auto_transfer_queue_stop_service_marks_pending_queue_stopped(tmp_path):
+def test_auto_transfer_queue_stop_service_preserves_pending_queue(tmp_path):
     module, _, _ = load_plugin_module()
     plugin = make_plugin(module)
     entry = make_auto_entry(tmp_path, filename="Movie.mkv")
@@ -3914,10 +3922,10 @@ def test_auto_transfer_queue_stop_service_marks_pending_queue_stopped(tmp_path):
     service.stop()
     snapshot = service.auto_transfer_queue_snapshot()
 
-    assert snapshot["summary"]["pending"] == 0
-    assert snapshot["summary"]["skipped"] == 1
-    assert snapshot["summary"]["active"] == 0
-    assert "服务已停止" in snapshot["tasks"][0]["message"]
+    assert snapshot["summary"]["pending"] == 1
+    assert snapshot["summary"]["skipped"] == 0
+    assert snapshot["summary"]["active"] == 1
+    assert plugin.get_data("auto_transfer_queue")["tasks"][0]["id"] == snapshot["tasks"][0]["id"]
 
     queued, skipped = service.enqueue_transfer_auto_entries([make_auto_entry(tmp_path, filename="Other.mkv")])
     assert queued == 0
@@ -4699,7 +4707,7 @@ def test_auto_transfer_online_then_ai_source_falls_back_to_ai_when_search_is_unc
     service = auto_transfer_service_with(
         plugin,
         auto_search_write_subtitle=lambda item, target, **kwargs: {
-            "status": "skipped",
+            "status": "failed", "reason_code": "no_subtitle",
             "target": target.get("label"),
             "reason": "高置信可下载结果数量为 0",
             "search_results": 0,
@@ -4856,8 +4864,12 @@ def test_auto_subtitle_preference_config_normalizes_legacy_strings(tmp_path):
     plugin._match_history_cache = {"loaded_at": "stale", "signature": "stale", "items": [{"id": "stale"}], "entry_count": 1, "persisted": True}
     plugin._timeline_tasks["stale"] = {"status": "running"}
     plugin._transfer_auto_recent = {"stale": 1.0}
-    plugin._auto_transfer_tasks["stale"] = {"status": "pending"}
-    plugin._auto_transfer_worker = object()
+    service = plugin._auto_transfer_service()
+    service._queue._ensure_worker = lambda: None
+    service.enqueue_transfer_auto_entries([make_auto_entry(tmp_path)])
+    queued_tasks = plugin._auto_transfer_tasks
+    old_worker = plugin._auto_transfer_worker = object()
+    recent_entries = dict(plugin._transfer_auto_recent)
     plugin._auto_transfer_stopping = True
     plugin._auto_season_package_cache["stale"] = {"items": []}
     plugin._cache_refreshing = True
@@ -4889,11 +4901,12 @@ def test_auto_subtitle_preference_config_normalizes_legacy_strings(tmp_path):
         "persisted": False,
     }
     assert plugin._timeline_tasks == {}
-    assert plugin._transfer_auto_recent == {}
-    assert plugin._transfer_auto_lock is not old_transfer_lock
-    assert plugin._auto_transfer_tasks == {}
-    assert plugin._auto_transfer_worker is None
-    assert plugin._auto_transfer_stopping is False
+    assert plugin._transfer_auto_recent == recent_entries
+    assert plugin._transfer_auto_lock is old_transfer_lock
+    assert plugin._auto_transfer_tasks is queued_tasks
+    assert len(plugin._auto_transfer_tasks) == 1
+    assert plugin._auto_transfer_worker is old_worker
+    assert plugin._auto_transfer_stopping is True
     assert plugin._auto_season_package_cache == {}
     assert plugin._cache_refreshing is False
     assert plugin._cache_refresh_started_at == ""
