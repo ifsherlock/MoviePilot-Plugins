@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import re
+import time
+from threading import Lock
 import urllib.error
 import urllib.request
 from typing import Any, Dict, List
@@ -25,6 +27,28 @@ class SubDLProvider(BaseSubtitleProvider):
     download_root = "https://dl.subdl.com"
     max_queries = 3
     request_timeout = 6
+    # Provider instances are recreated between jobs; only the same account shares a quota.
+    _quota_cooldowns: Dict[str, float] = {}
+    _quota_lock = Lock()
+
+    def _in_quota_cooldown(self) -> bool:
+        with self._quota_lock:
+            return time.monotonic() < self._quota_cooldowns.get(self.api_key, 0.0)
+
+    def _trip_quota_cooldown(self, detail: str = "", default_seconds: int = 1800) -> None:
+        match = re.search(r'"retryAfterSeconds"\s*:\s*(\d{1,10})(?!\d)', str(detail or ""))
+        wait = int(match.group(1)) if match else default_seconds
+        wait = max(1, min(86400, wait))
+        now = time.monotonic()
+        with self._quota_lock:
+            for key, until in list(self._quota_cooldowns.items()):
+                if until <= now:
+                    del self._quota_cooldowns[key]
+            self._quota_cooldowns[self.api_key] = max(self._quota_cooldowns.get(self.api_key, 0.0), now + wait)
+
+    def _check_quota_cooldown(self) -> None:
+        if self._in_quota_cooldown():
+            raise ValueError("SubDL 请求限流或配额耗尽，已暂停调用，冷却结束后自动恢复")
 
     def __init__(self, fetcher, root_url: str = "", *, api_key: str = ""):
         super().__init__(fetcher, root_url=root_url)
@@ -49,6 +73,7 @@ class SubDLProvider(BaseSubtitleProvider):
     def search_all(self, keywords: List[str], targets: List[Dict[str, Any]], scope: str) -> List[OnlineSubtitleResult]:
         if not self.api_key:
             raise ValueError("SubDL 未配置 API Key")
+        self._check_quota_cooldown()
         for params in self._search_plan(keywords, targets, scope):
             payload = self._api_json(params)
             found = self._parse_results(payload, params, keywords, targets)
@@ -91,6 +116,7 @@ class SubDLProvider(BaseSubtitleProvider):
         return [{**base, **identity} for identity in identities[:self.max_queries]]
 
     def _api_json(self, params):
+        self._check_quota_cooldown()
         # v1 puts the key in the query: never pass request URLs or remote bodies to errors/logs.
         request = urllib.request.Request(
             f"{self.api_url}?{urlencode({**params, 'api_key': self.api_key})}",
@@ -103,6 +129,13 @@ class SubDLProvider(BaseSubtitleProvider):
             if exc.code in {401, 403}:
                 raise ValueError("SubDL API 鉴权失败，请检查密钥及账户权限") from None
             if exc.code == 429:
+                # Even a response without quota metadata must stop the rest of the batch.
+                try:
+                    body = exc.read(512).decode("utf-8", errors="replace")
+                except OSError:
+                    self._trip_quota_cooldown()
+                    raise ValueError("SubDL 限流响应读取失败，已暂停调用等待冷却") from None
+                self._trip_quota_cooldown(body)
                 raise ValueError("SubDL API 请求限流或额度耗尽") from None
             raise ValueError(f"SubDL API 服务请求失败 HTTP {exc.code}") from None
         except (urllib.error.URLError, OSError):
@@ -114,8 +147,7 @@ class SubDLProvider(BaseSubtitleProvider):
         self._validate_payload(payload)
         return payload
 
-    @staticmethod
-    def _validate_payload(payload):
+    def _validate_payload(self, payload):
         if not isinstance(payload, dict):
             raise ValueError("SubDL API 响应结构发生变化")
         if payload.get("status") is not True:
@@ -123,6 +155,7 @@ class SubDLProvider(BaseSubtitleProvider):
             if any(word in detail for word in ("api_key", "api key", "apikey", "unauthorized", "not_authorized", "forbidden", "authentication")):
                 raise ValueError("SubDL API 鉴权失败，请检查密钥及账户权限")
             if any(word in detail for word in ("limit", "quota", "too many")):
+                self._trip_quota_cooldown(json.dumps(payload))
                 raise ValueError("SubDL API 请求限流或额度耗尽")
             raise ValueError("SubDL API 返回失败状态；不能视为没有字幕")
         if not isinstance(payload.get("subtitles"), list):
@@ -238,4 +271,11 @@ class SubDLProvider(BaseSubtitleProvider):
         url = self._download_url(result.get("download_url"))
         if not url:
             raise ValueError("SubDL 缺少有效的官方字幕下载地址")
-        return super().download({**result, "download_url": url}, captcha_code=captcha_code)
+        self._check_quota_cooldown()
+        try:
+            return super().download({**result, "download_url": url}, captcha_code=captcha_code)
+        except ValueError as exc:
+            msg = str(exc)
+            if "HTTP 429" in msg or "api_download_limit_exceeded" in msg:
+                self._trip_quota_cooldown(msg, default_seconds=3600)
+            raise

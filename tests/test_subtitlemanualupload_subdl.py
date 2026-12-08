@@ -19,6 +19,11 @@ def provider(api_key="private-test-key"):
     return cls(FakeFetcher(), api_key=api_key)
 
 
+@pytest.fixture(autouse=True)
+def isolated_quota_cooldown(monkeypatch):
+    monkeypatch.setattr(type(provider()), "_quota_cooldowns", {})
+
+
 MOVIE = [{"media_type": "movie", "title": "Example Movie", "year": 2020, "imdb_id": "tt1234567", "tmdb_id": "123"}]
 TV = [{"media_type": "tv", "title": "Example Show", "season": 2, "episode": 3}]
 
