@@ -7,6 +7,7 @@ def build_api_routes(owner: Any) -> List[Dict[str, Any]]:
     from .ai_api import AiApi
     from .catalog_api import CatalogApi
     from .online_api import OnlineApi
+    from .subhd_auth import SubHDAuthApi
     from .status_api import StatusApi
     from .timeline_api import TimelineApi
     from .upload_api import UploadApi
@@ -14,6 +15,7 @@ def build_api_routes(owner: Any) -> List[Dict[str, Any]]:
     ai_api = AiApi(owner)
     catalog_api = CatalogApi(owner)
     online_api = OnlineApi(owner)
+    subhd_auth = SubHDAuthApi(owner)
     status_api = StatusApi(owner)
     timeline_api = TimelineApi(owner)
     upload_api = UploadApi(owner)
@@ -192,5 +194,26 @@ def build_api_routes(owner: Any) -> List[Dict[str, Any]]:
             "methods": ["POST"],
             "auth": "bear",
             "summary": "下载在线字幕并生成匹配预览",
+        },
+        {
+            "path": "/online_download_status",
+            "endpoint": online_api.online_download_status,
+            "methods": ["POST"],
+            "auth": "bear",
+            "summary": "查询或停止 SubHD 下载",
+        },
+        {
+            "path": "/subhd_auth",
+            "endpoint": subhd_auth.status,
+            "methods": ["GET"],
+            "auth": "bear",
+            "summary": "查询 SubHD 验证状态",
+        },
+        {
+            "path": "/subhd_auth_start",
+            "endpoint": subhd_auth.start,
+            "methods": ["POST"],
+            "auth": "bear",
+            "summary": "主动发起 SubHD 公众号验证",
         },
     ]

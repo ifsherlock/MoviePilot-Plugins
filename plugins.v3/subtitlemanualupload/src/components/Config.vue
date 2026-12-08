@@ -2,8 +2,11 @@
 import { onMounted, ref } from 'vue'
 import '../styles/theme.css'
 import { onlineProviderItems, defaultOnlineProviderIds } from '../utils/onlineResult'
+import SubHDAuthSettings from './SubHDAuthSettings.vue'
 
 const props = defineProps({
+  api: { type: Object, default: () => ({}) },
+  pluginId: { type: String, default: 'SubtitleManualUpload' },
   initialConfig: {
     type: Object,
     default: () => ({}),
@@ -44,6 +47,7 @@ const localConfig = ref({
   timeline_vad_mode: 'webrtc',
   timeline_allow_risky_offset: false,
   subhd_url: 'https://subhd.tv',
+  subhd_auto_renew_notification: false,
   subdl_api_key: '',
   subtitlecat_include_translations: false,
   assrt_url: 'https://2.assrt.net',
@@ -267,6 +271,7 @@ function normalizeConfig(input) {
     timeline_vad_mode: timelineVadItems.some(item => item.value === input?.timeline_vad_mode) ? input.timeline_vad_mode : 'webrtc',
     timeline_allow_risky_offset: Boolean(input?.timeline_allow_risky_offset),
     subhd_url: normalizeRootUrl(input?.subhd_url, 'https://subhd.tv'),
+    subhd_auto_renew_notification: input?.subhd_auto_renew_notification === true,
     subdl_api_key: String(input?.subdl_api_key || '').trim(),
     subtitlecat_include_translations: Boolean(input?.subtitlecat_include_translations),
     assrt_url: normalizeRootUrl(input?.assrt_url, 'https://2.assrt.net'),
@@ -606,6 +611,15 @@ onMounted(() => {
                     hide-details
                   />
                 </div>
+                <SubHDAuthSettings v-if="props.api.get" :api="props.api" :plugin-id="props.pluginId" />
+                <VSwitch
+                  v-model="localConfig.subhd_auto_renew_notification"
+                  class="mt-3"
+                  label="自动发送 SubHD 续期提醒"
+                  hint="到期前 3 天内，每天 19:00（MoviePilot 时区）发送一次验证数字，有效期约 5 分钟。"
+                  persistent-hint
+                  density="compact"
+                />
               </div>
             </section>
             <section class="provider-settings" aria-labelledby="provider-subtitlecat-title">

@@ -6,6 +6,7 @@ from ..language import *  # noqa: F401,F403
 from ..matcher import *  # noqa: F401,F403
 from ..models import *  # noqa: F401,F403
 from ..shared import *  # noqa: F401,F403
+from ..subhd_browser import SubHDBrowser, WeChatProgress
 from .base import BaseSubtitleProvider, _subhd_manual_url
 
 class SubHDProvider(BaseSubtitleProvider):
@@ -13,9 +14,19 @@ class SubHDProvider(BaseSubtitleProvider):
     display_name = "SubHD"
     default_root_url = DEFAULT_PROVIDER_ROOTS["subhd"]
 
+    def __init__(self, fetcher: OnlinePageClient, root_url: str = "", data_path: Path | None = None):
+        super().__init__(fetcher, root_url)
+        self.browser = (
+            SubHDBrowser(data_path, self.root_url, fetcher.use_proxy)
+            if data_path is not None and self.root_url == self.default_root_url else None
+        )
+
     def status(self) -> Dict[str, Any]:
         status = super().status()
-        status["message"] = "使用豆瓣 ID 或标题自动搜索，必要时自动处理下载验证码"
+        status["message"] = (
+            "使用豆瓣 ID 或标题搜索，下载时复用 SubHD 浏览器验证状态"
+            if self.browser else "使用豆瓣 ID 或标题搜索"
+        )
         return status
 
     def manual_url(self, keyword: str) -> str:
@@ -341,10 +352,18 @@ class SubHDProvider(BaseSubtitleProvider):
                 logger.info("[SubtitleManualUpload] SubHD 下载候选链接失败 host=%s error=%s", _host(file_url), exc)
         return None
 
-    def download(self, result: Dict[str, Any], captcha_code: str = "") -> Tuple[str, bytes]:
+    def download(
+        self,
+        result: Dict[str, Any],
+        captcha_code: str = "",
+        *,
+        wechat_progress: WeChatProgress | None = None,
+    ) -> Tuple[str, bytes]:
         page_url = str(result.get("page_url") or result.get("download_url") or "").replace("subhd-page:", "", 1)
         if not page_url:
             raise ValueError("SubHD 缺少下载页面")
+        if self.browser:
+            return self.browser.download(page_url, wechat_progress)
         status, text, _ = self.fetcher.get_text(page_url, referer=self.root_url)
         if status >= 400 or not text:
             raise ValueError("SubHD 下载页面不可访问")

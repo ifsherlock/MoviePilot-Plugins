@@ -291,6 +291,7 @@ def online_service(owner) -> OnlineSubtitleSearchService:
         opensubtitles_api_url=owner._opensubtitles_api_url,
         opensubtitles_username=owner._opensubtitles_username,
         opensubtitles_password=owner._opensubtitles_password,
+        subhd_data_path=owner.get_data_path(),
     )
 
 

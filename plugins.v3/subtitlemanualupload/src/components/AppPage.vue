@@ -437,6 +437,7 @@ const {
   onlineSearching,
   onlineDownloading,
   onlinePreviewDownloading,
+  subhdWechatCode,
   onlineAiDownloading,
   onlineError,
   onlineDialog,
@@ -1153,6 +1154,7 @@ defineExpose({
       :selected-online-results="selectedOnlineResults"
       :online-ai-downloading="onlineAiDownloading"
       :online-preview-downloading="onlinePreviewDownloading"
+      :subhd-wechat-code="subhdWechatCode"
       :can-submit-online-ai-translate="canSubmitOnlineAiTranslate"
       :online-downloading="onlineDownloading"
       :online-provider-items="onlineProviderItems"

@@ -66,6 +66,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "online_engine": DEFAULT_ENGINE,
     "online_use_proxy": False,
     "subhd_url": DEFAULT_PROVIDER_ROOTS["subhd"],
+    "subhd_auto_renew_notification": False,
     "subtitlecat_include_translations": False,
     "subdl_api_key": "",
     "assrt_url": DEFAULT_PROVIDER_ROOTS["assrt"],
@@ -241,6 +242,7 @@ def normalize_plugin_config(
         "online_engine": normalize_online_engine(raw_config.get("online_engine")),
         "online_use_proxy": False if legacy_proxy_default else bool(raw_config.get("online_use_proxy", False)),
         "online_site_urls": normalize_online_site_urls(raw_config),
+        "subhd_auto_renew_notification": raw_config.get("subhd_auto_renew_notification") is True,
         "subdl_api_key": normalize_text(raw_config.get("subdl_api_key")),
         "subtitlecat_include_translations": bool(raw_config.get("subtitlecat_include_translations", False)),
         "assrt_api_key": assrt_api_key,
@@ -550,6 +552,7 @@ def build_config_form(
                         md=6,
                     ),
                     _col("VTextField", {"model": "subdl_api_key", "label": "SubDL API Key", "type": "password", "placeholder": "填写后在自动字幕源中选择 SubDL"}, md=6),
+                    _col("VSwitch", {"model": "subhd_auto_renew_notification", "label": "自动发送 SubHD 续期提醒"}, md=6),
                     _col("VSwitch", {"model": "subtitlecat_include_translations", "label": "接受 SubtitleCat 已有中文站点翻译（默认关闭）"}, md=6),
                     _col(
                         "VTextField",

@@ -77,6 +77,15 @@ export function createSubtitleManualUploadApi(api, pluginBase) {
     onlineDownloadPreview(payload) {
       return post('/online_download_preview', payload)
     },
+    onlineDownloadStatus(payload) {
+      return post('/online_download_status', payload)
+    },
+    subhdAuthStatus() {
+      return get('/subhd_auth')
+    },
+    subhdAuthStart() {
+      return post('/subhd_auth_start')
+    },
     prepareUpload(formData) {
       return post('/prepare_upload', formData)
     },

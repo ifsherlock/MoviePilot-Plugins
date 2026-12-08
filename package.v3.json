@@ -3,7 +3,7 @@
     "name": "海拉鲁字幕大师",
     "description": "支持字幕搜索、上传、匹配、改名、智能调轴与自动入库的字幕管理插件。",
     "labels": "字幕,ChineseSubFinder,媒体库,整理",
-    "version": "1.2.21",
+    "version": "1.2.24",
     "icon": "https://raw.githubusercontent.com/ifsherlock/MoviePilot-Plugins/main/icons/hyrule-subtitle-master.png",
     "author": "ifsherlock",
     "author_url": "https://github.com/ifsherlock",
@@ -11,6 +11,9 @@
     "system_version": ">=3.0.0",
     "release": true,
     "history": {
+      "v1.2.24": "主动验证通过弹窗展示数字。自动续期提醒默认关闭，开启后在到期前 3 天内每天最多一次。",
+      "v1.2.23": "修复侧栏设置中的 SubHD 主动验证入口，加入到期提醒开关。",
+      "v1.2.22": "支持 SubHD 公众号验证弹窗、设置页主动续期和到期通知，持久保存浏览器状态。",
       "v1.2.21": "修复 #20/#21：中文多字幕按转换后的语言去重，同包可同时保留双语和简中，明确选择的 chs 后缀保持不变。实现 #23：可选延后重试、有限次数与重启恢复，区分失败和跳过，避免重复 AI 提交。",
       "v1.2.20": "修复 #17：识别文件名中的明确中文字幕标识，避免重复搜索；修复语言代码子串误判；SubDL 限流后按账户暂停请求并在冷却结束后恢复，明确显示失败原因。",
       "v1.2.19": "修复桌面端空队列时自动入库入口被隐藏的问题；入口始终显示，空队列展示“暂无自动入库任务”。",

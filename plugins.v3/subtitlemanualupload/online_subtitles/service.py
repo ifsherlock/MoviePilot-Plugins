@@ -8,6 +8,7 @@ from .providers import AssrtProvider, OpenSubtitlesProvider, SubHDProvider, Subt
 from .providers.base import BaseSubtitleProvider
 from .catalog import PROVIDER_SPECS, supports_search
 from .shared import *  # noqa: F401,F403
+from .subhd_browser import WeChatProgress
 
 class OnlineSubtitleSearchService:
     def __init__(
@@ -24,6 +25,7 @@ class OnlineSubtitleSearchService:
         opensubtitles_api_url: str = DEFAULT_OPENSUBTITLES_API_URL,
         opensubtitles_username: str = "",
         opensubtitles_password: str = "",
+        subhd_data_path: Path | None = None,
     ):
         self.fetcher = OnlinePageClient(
             engine=engine,
@@ -32,7 +34,7 @@ class OnlineSubtitleSearchService:
         )
         roots = normalize_provider_roots(provider_roots)
         self.providers: Dict[str, BaseSubtitleProvider] = {
-            "subhd": SubHDProvider(self.fetcher, root_url=roots["subhd"]),
+            "subhd": SubHDProvider(self.fetcher, root_url=roots["subhd"], data_path=subhd_data_path),
             "subtitlecat": SubtitleCatProvider(self.fetcher, root_url=roots["subtitlecat"], include_translations=subtitlecat_include_translations),
             "subdl": SubDLProvider(self.fetcher, root_url=roots["subdl"], api_key=subdl_api_key),
             "assrt": AssrtProvider(
@@ -169,7 +171,13 @@ class OnlineSubtitleSearchService:
             "messages": provider_messages,
         }
 
-    def download(self, results: Iterable[Dict[str, Any]], captcha_code: str = "") -> List[Dict[str, Any]]:
+    def download(
+        self,
+        results: Iterable[Dict[str, Any]],
+        captcha_code: str = "",
+        *,
+        wechat_progress: WeChatProgress | None = None,
+    ) -> List[Dict[str, Any]]:
         downloaded: List[Dict[str, Any]] = []
         try:
             for result in results:
@@ -177,7 +185,14 @@ class OnlineSubtitleSearchService:
                 provider = self.providers.get(provider_id)
                 if not provider:
                     raise ValueError(f"未知字幕源 {provider_id}")
-                filename, content = provider.download(result, captcha_code=captcha_code)
+                if wechat_progress:
+                    wechat_progress("")
+                if isinstance(provider, SubHDProvider) and wechat_progress:
+                    filename, content = provider.download(
+                        result, captcha_code=captcha_code, wechat_progress=wechat_progress
+                    )
+                else:
+                    filename, content = provider.download(result, captcha_code=captcha_code)
                 downloaded.append(
                     {
                         "provider": provider_id,

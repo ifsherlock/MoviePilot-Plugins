@@ -12,6 +12,7 @@ from app.sdk.logging import logger
 
 from ..config.config_schema import host_from_url, normalize_provider_ids
 from ..online.online_subtitle import CaptchaRequiredError, build_search_keywords
+from .online_download_tasks import OnlineDownloadCancelled, online_download_tasks
 from .request_helpers import (
     filter_unlocked_target_ids,
     enrich_targets_with_media,
@@ -28,13 +29,18 @@ def download_online_results_to_uploads(
     selected_results: List[Dict[str, Any]],
     session_dir: Path,
     upload_session: Optional[Any] = None,
+    wechat_progress=None,
 ) -> Tuple[List[Dict[str, Any]], List[str], List[Dict[str, str]]]:
     services = owner.services
     upload_session = upload_session or services.upload_session()
     prepared_uploads: List[Dict[str, Any]] = []
     unsupported_files: List[str] = []
     invalid_files: List[Dict[str, str]] = []
-    downloads = services.online_subtitles().download(selected_results)
+    online = services.online_subtitles()
+    downloads = (
+        online.download(selected_results, wechat_progress=wechat_progress)
+        if wechat_progress else online.download(selected_results)
+    )
     for downloaded in downloads:
         result = downloaded.get("result") or {}
         source_name = upload_session.normalize_online_download_name(
@@ -73,12 +79,14 @@ class OnlineApi:
         selected_results: List[Dict[str, Any]],
         session_dir: Path,
         upload_session: Optional[Any] = None,
+        wechat_progress=None,
     ) -> Tuple[List[Dict[str, Any]], List[str], List[Dict[str, str]]]:
         return download_online_results_to_uploads(
             self.owner,
             selected_results,
             session_dir,
             upload_session,
+            wechat_progress,
         )
 
     def online_status(self) -> Dict[str, Any]:
@@ -264,18 +272,52 @@ class OnlineApi:
             )
         owner._check_online_rate_limit([item.get("provider") for item in selected_results if isinstance(item, dict)])
 
+        if any(item.get("provider") == "subhd" for item in selected_results):
+            subhd = services.online_subtitles().providers["subhd"]
+            if subhd.browser:
+                try:
+                    task_id = online_download_tasks.start(
+                        lambda progress: self._build_online_preview(
+                            target_ids, target_entries, selected_results, progress
+                        )
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
+                return owner._ok({"download_task_id": task_id})
+
+        return await run_in_threadpool(self._build_online_preview, target_ids, target_entries, selected_results)
+
+    async def online_download_status(self, request: Request) -> Dict[str, Any]:
+        body = await request.json()
+        task_id = body.get("task_id") if isinstance(body, dict) else None
+        if not isinstance(task_id, str):
+            raise HTTPException(status_code=400, detail="缺少下载任务编号")
+        try:
+            data = online_download_tasks.get(task_id, cancel=body.get("cancel") is True)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="下载任务已失效，请重新下载") from exc
+        return self.owner._ok(data)
+
+    def _build_online_preview(self, target_ids, target_entries, selected_results, wechat_progress=None):
+        owner = self.owner
+        services = owner.services
         upload_session = services.upload_session()
         session_id = owner._hash_text(f"online|{datetime.now().isoformat()}|{','.join(sorted(map(str, target_ids)))}")[:16]
         session_dir = upload_session.get_session_root() / session_id
         session_dir.mkdir(parents=True, exist_ok=True)
 
         try:
-            prepared_uploads, unsupported_files, invalid_files = await run_in_threadpool(
-                self.download_online_results_to_uploads,
+            prepared_uploads, unsupported_files, invalid_files = self.download_online_results_to_uploads(
                 selected_results,
                 session_dir,
                 upload_session,
+                wechat_progress,
             )
+            if wechat_progress:
+                wechat_progress("")
+        except OnlineDownloadCancelled:
+            shutil.rmtree(session_dir, ignore_errors=True)
+            raise
         except CaptchaRequiredError as exc:
             shutil.rmtree(session_dir, ignore_errors=True)
             logger.warning("[SubtitleManualUpload] 在线字幕自动仿真下载失败 provider=%s message=%s", exc.provider, exc)

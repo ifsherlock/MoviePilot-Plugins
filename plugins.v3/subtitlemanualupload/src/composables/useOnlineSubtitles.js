@@ -15,6 +15,7 @@ import {
 
 const ONLINE_PROVIDER_TIMEOUT_MS = 25000
 const ONLINE_DOWNLOAD_TIMEOUT_MS = 35000
+const DOWNLOAD_STATUS_INTERVAL_MS = 1200
 
 export function useOnlineSubtitles({
   pluginApi,
@@ -45,6 +46,7 @@ export function useOnlineSubtitles({
   const onlineSearching = ref(false)
   const onlineDownloading = ref(false)
   const onlinePreviewDownloading = ref(false)
+  const subhdWechatCode = ref('')
   const onlineAiDownloading = ref(false)
   const onlineError = ref('')
   const onlineDialog = ref(false)
@@ -65,6 +67,7 @@ export function useOnlineSubtitles({
   const selectedOnlineResultIds = ref([])
   let onlineSearchSeq = 0
   let onlineDownloadSeq = 0
+  let onlineDownloadTaskId = ''
 
   const hasOnlineResults = computed(() => onlineResults.value.length > 0)
   const matchesLanguage = item => onlineLanguageFilter.value === 'all' || onlineResultLanguageFilterCategory(item) === onlineLanguageFilter.value
@@ -432,24 +435,37 @@ export function useOnlineSubtitles({
     onlineDownloading.value = true
     onlinePreviewDownloading.value = true
     onlineError.value = ''
+    subhdWechatCode.value = ''
     try {
+      const api = pluginApi.value
       const response = await withTimeout(
-        pluginApi.value.onlineDownloadPreview({
+        api.onlineDownloadPreview({
           ...onlinePayload(),
           results: selectedOnlineResults.value,
         }),
         ONLINE_DOWNLOAD_TIMEOUT_MS,
         '在线字幕源响应超时，已停止等待；可换一个结果重试，或打开手动链接下载后上传。',
       )
+      const started = unwrapResponse(response) || {}
+      if (downloadSeq !== onlineDownloadSeq) {
+        if (started.download_task_id) {
+          await api.onlineDownloadStatus({ task_id: started.download_task_id, cancel: true })
+        }
+        return
+      }
+      const preview = started.download_task_id
+        ? await waitForOnlineDownload(api, started.download_task_id, downloadSeq)
+        : response
       if (downloadSeq !== onlineDownloadSeq) return
-      const data = unwrapResponse(response) || {}
-      openOnlinePreview(data, response?.message || '已下载在线字幕并生成匹配预览')
+      openOnlinePreview(unwrapResponse(preview) || {}, preview?.message || '已下载在线字幕并生成匹配预览')
       onlineDialog.value = false
     } catch (err) {
       if (downloadSeq !== onlineDownloadSeq) return
       onlineError.value = errorMessage(err, '在线字幕下载预览失败')
     } finally {
       if (downloadSeq === onlineDownloadSeq) {
+        onlineDownloadTaskId = ''
+        subhdWechatCode.value = ''
         onlineDownloading.value = false
         onlinePreviewDownloading.value = false
         onlineAiDownloading.value = false
@@ -457,9 +473,33 @@ export function useOnlineSubtitles({
     }
   }
 
+  async function waitForOnlineDownload(api, taskId, downloadSeq) {
+    onlineDownloadTaskId = taskId
+    while (downloadSeq === onlineDownloadSeq) {
+      const response = await withTimeout(
+        api.onlineDownloadStatus({ task_id: taskId }),
+        ONLINE_DOWNLOAD_TIMEOUT_MS,
+        '查询 SubHD 下载进度超时',
+      )
+      if (downloadSeq !== onlineDownloadSeq) return
+      const task = unwrapResponse(response)
+      subhdWechatCode.value = task.status === 'wechat' ? task.code : ''
+      if (task.status === 'complete') return task.result
+      if (task.status === 'failed' || task.status === 'cancelled') {
+        throw new Error(task.error || 'SubHD 下载已停止')
+      }
+      await new Promise(resolve => setTimeout(resolve, DOWNLOAD_STATUS_INTERVAL_MS))
+    }
+  }
+
   function stopOnlineDownload() {
     if (!onlineDownloading.value) return
     onlineDownloadSeq += 1
+    if (onlineDownloadTaskId) {
+      pluginApi.value.onlineDownloadStatus({ task_id: onlineDownloadTaskId, cancel: true }).catch(() => {})
+      onlineDownloadTaskId = ''
+    }
+    subhdWechatCode.value = ''
     onlineDownloading.value = false
     onlinePreviewDownloading.value = false
     onlineAiDownloading.value = false
@@ -470,6 +510,7 @@ export function useOnlineSubtitles({
     onlineSearching,
     onlineDownloading,
     onlinePreviewDownloading,
+    subhdWechatCode,
     onlineAiDownloading,
     onlineError,
     onlineDialog,

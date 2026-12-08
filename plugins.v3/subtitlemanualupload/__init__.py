@@ -163,7 +163,7 @@ class SubtitleManualUpload(_PluginBase):
     plugin_name = "海拉鲁字幕大师"
     plugin_desc = "脱胎自 ChineseSubFinder，支持字幕搜索、上传、匹配、改名与智能调轴。"
     plugin_icon = "https://raw.githubusercontent.com/ifsherlock/MoviePilot-Plugins/main/icons/hyrule-subtitle-master.png"
-    plugin_version = "1.2.21"
+    plugin_version = "1.2.24"
     plugin_author = "ifsherlock"
     author_url = "https://github.com/ifsherlock"
     plugin_config_prefix = "subtitlemanualupload_"
@@ -181,6 +181,7 @@ class SubtitleManualUpload(_PluginBase):
     _online_engine = DEFAULT_ENGINE
     _online_use_proxy = False
     _online_site_urls = dict(DEFAULT_PROVIDER_ROOTS)
+    _subhd_auto_renew_notification = False
     _online_rate_records: Dict[str, List[float]] = {}
     _online_rate_limit_per_minute = 5
     _auto_transfer_queue_debounce_seconds = 3
@@ -379,8 +380,23 @@ class SubtitleManualUpload(_PluginBase):
         return registry
 
     def stop_service(self):
+        from .api.online_download_tasks import online_download_tasks
+
+        online_download_tasks.cancel_active()
         self.services.manual_strm_monitor().stop()
         self.services.auto_transfer().stop()
+
+    def get_service(self) -> List[Dict[str, Any]]:
+        from .api.subhd_auth import check_subhd_expiry
+
+        return [{
+            "id": "subhd_expiry",
+            "name": "SubHD 公众号验证到期检查",
+            "trigger": "cron",
+            "func": check_subhd_expiry,
+            "func_kwargs": {"owner": self},
+            "kwargs": {"hour": 19, "minute": 0},
+        }]
 
     @eventmanager.register(EventType.TransferComplete)
     def listen_transfer_complete(self, event: MPEvent):

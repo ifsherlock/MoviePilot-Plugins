@@ -1,4 +1,6 @@
 <script setup>
+import SubHDVerifyDialog from './SubHDVerifyDialog.vue'
+
 defineProps({
   modelValue: { type: Boolean, default: false },
   mobile: { type: Boolean, default: false },
@@ -7,6 +9,7 @@ defineProps({
   selectedOnlineResults: { type: Array, default: () => [] },
   onlineAiDownloading: { type: Boolean, default: false },
   onlinePreviewDownloading: { type: Boolean, default: false },
+  subhdWechatCode: { type: String, default: '' },
   canSubmitOnlineAiTranslate: { type: Boolean, default: false },
   onlineDownloading: { type: Boolean, default: false },
   onlineKeyword: { type: String, default: '' },
@@ -160,6 +163,7 @@ defineEmits([
       </VCardActions>
       <VDivider />
       <VCardText>
+        <SubHDVerifyDialog :code="subhdWechatCode" @cancel="$emit('stop-online-download')" />
         <VAlert
           v-if="onlineError"
           class="mb-4"
