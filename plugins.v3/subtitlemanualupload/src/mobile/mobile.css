@@ -1,10 +1,11 @@
 .smu-mobile-page {
+  --smu-page-bg: rgb(var(--v-theme-background));
   --smu-mobile-edge: 16px;
   --smu-mobile-gap: 12px;
   --smu-mobile-radius: 12px;
   min-height: 100%;
   padding: 12px var(--smu-mobile-edge) calc(120px + env(safe-area-inset-bottom));
-  background: rgb(var(--v-theme-background));
+  background: var(--smu-page-bg);
   color: var(--smu-text);
   font-family: "LXGW WenKai Screen", "Noto Serif SC", "PingFang SC", sans-serif;
 }
