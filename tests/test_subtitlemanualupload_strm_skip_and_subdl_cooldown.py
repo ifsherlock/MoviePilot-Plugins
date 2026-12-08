@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import importlib
+import io
+import json
 import re
 import sys
 import types
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -74,6 +77,9 @@ def test_is_chinese_transfer_media_skips_filename_with_chinese_sub_tags(plugin_m
         "/strm/Anime/Show S01E47 1080p.H265.FLAC 2.0.JA.strm",
         "/strm/Anime/Show S01E01 1080p.x265.FLAC 2.0-VCB-Studio.strm",
         "/strm/Movies/Example.Movie.2024.1080p.WEB-DL.mkv",
+        "/strm/Movies/Example.Movie.内封英文.strm",
+        "/strm/Movies/Example.Movie.内嵌.eng.strm",
+        "/strm/Movies/CHSHD.Movie.mkv",
     ):
         matched, _ = mm.is_chinese_transfer_media({"path": path}, **common_kwargs)
         assert matched is False, path
@@ -99,7 +105,6 @@ def test_detect_language_profile_does_not_match_ascii_substring_in_words(plugin_
 
 def test_subdl_429_trips_quota_cooldown_and_short_circuits(plugin_modules):
     SubDLProvider = plugin_modules.subdl
-    SubDLProvider._quota_cooldown_until = 0.0
 
     class _FakeFetcher:
         def __init__(self):
@@ -115,10 +120,55 @@ def test_subdl_429_trips_quota_cooldown_and_short_circuits(plugin_modules):
         with pytest.raises(ValueError, match="429"):
             provider.download({"download_url": "/subtitle/123.zip"})
         assert fetcher.calls == 1
-        assert SubDLProvider._in_quota_cooldown() is True
-        assert provider.search_all(["Example"], [{"media_type": "movie"}], "movie") == []
-        with pytest.raises(ValueError, match="配额已达上限"):
+        assert provider._in_quota_cooldown() is True
+        with pytest.raises(ValueError, match="冷却"):
+            provider.search_all(["Example"], [{"media_type": "movie"}], "movie")
+        with pytest.raises(ValueError, match="冷却"):
             provider.download({"download_url": "/subtitle/124.zip"})
         assert fetcher.calls == 1
     finally:
-        SubDLProvider._quota_cooldown_until = 0.0
+        SubDLProvider._quota_cooldowns.clear()
+
+
+def test_subdl_cooldown_follows_account_and_expires(plugin_modules, monkeypatch):
+    cls = plugin_modules.subdl
+    clock = types.SimpleNamespace(monotonic=lambda: 100.0)
+    monkeypatch.setattr(sys.modules[cls.__module__], "time", clock)
+    first = cls(None, api_key="account-one")
+    first._trip_quota_cooldown('{"retryAfterSeconds":1200}')
+    assert cls(None, api_key="account-one")._in_quota_cooldown()
+    assert not cls(None, api_key="account-two")._in_quota_cooldown()
+    clock.monotonic = lambda: 1301.0
+    assert not first._in_quota_cooldown()
+
+
+@pytest.mark.parametrize("body", [b"", b"Too many requests", b'{"retryAfterSeconds":60}'])
+def test_api_429_cools_down_without_disclosing_remote_body(plugin_modules, monkeypatch, body):
+    cls = plugin_modules.subdl
+    clock = types.SimpleNamespace(monotonic=lambda: 100.0)
+    monkeypatch.setattr(sys.modules[cls.__module__], "time", clock)
+    calls = []
+
+    def fail(request, timeout):
+        calls.append(request)
+        raise urllib.error.HTTPError(request.full_url, 429, "secret", {}, io.BytesIO(body))
+
+    provider = cls(types.SimpleNamespace(opener=types.SimpleNamespace(open=fail)), api_key="secret")
+    with pytest.raises(ValueError, match="限流") as error:
+        provider.search_all(["Example"], [], "movie")
+    assert "secret" not in str(error.value)
+    with pytest.raises(ValueError, match="冷却"):
+        provider.search_all(["Example"], [], "movie")
+    assert len(calls) == 1
+    if b"60" in body:
+        clock.monotonic = lambda: 161.0
+        assert not provider._in_quota_cooldown()
+
+
+def test_api_quota_error_in_successful_http_response_cools_down(plugin_modules):
+    cls = plugin_modules.subdl
+    raw = json.dumps({"status": False, "error": "api_download_limit_exceeded", "retryAfterSeconds":300}).encode()
+    provider = cls(types.SimpleNamespace(opener=types.SimpleNamespace(open=lambda *args, **kwargs: io.BytesIO(raw))), api_key="test-key")
+    with pytest.raises(ValueError, match="限流"):
+        provider.search_all(["Example"], [], "movie")
+    assert provider._in_quota_cooldown()
