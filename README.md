@@ -1,5 +1,9 @@
 # MoviePilot-Plugins
 
+## 📢 项目维护说明
+
+本项目现有功能已趋于成熟。后续将以基础维护为主，原则上不再新增功能，主要处理现有功能问题及必要的兼容性调整。如有个性化需求，欢迎自行 Fork 后按需维护，也欢迎提交 PR 一起完善项目。感谢理解与支持！
+
 ## 📘 [立即查看：海拉鲁字幕大师功能使用教学](https://github.com/ifsherlock/MoviePilot-Plugins/blob/main/docs/SubtitleManualUpload%E5%8A%9F%E8%83%BD%E4%BD%BF%E7%94%A8%E6%95%99%E5%AD%A6.md)
 
 > 从安装、配置到额外 STRM 实时监控、封面补全、字幕搜索和自动写回，按步骤完成全部设置。
