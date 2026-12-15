@@ -6,7 +6,13 @@ const { ref } = require('vue')
 
 for (const version of ['plugins.v2', 'plugins.v3']) {
   const { useUploadPreview } = await import(new URL(`../${version}/subtitlemanualupload/src/composables/useUploadPreview.js`, import.meta.url))
-  const targets = [{ id: 'one', basename: 'Episode.01' }, { id: 'two', basename: 'Episode.02' }]
+  const { compactTargetName } = await import(new URL(`../${version}/subtitlemanualupload/src/utils/formatters.js`, import.meta.url))
+  const basename = `很长的片名 - S04E02 - ${'Video.'.repeat(30)}1080p`
+  const episode = { id: 'two', media_type: 'tv', season: 4, episode: 2, basename }
+  const targets = [{ id: 'one', basename: 'Episode.01' }, episode]
+  assert.equal(compactTargetName(episode), `S04E02 · 很长的片名 - ${'Video.'.repeat(30)}1080p`)
+  assert.equal(compactTargetName({ ...episode, basename: 'S04E021' }), 'S04E02 · S04E021')
+  assert.equal(episode.basename, basename)
   let submitted
   const state = useUploadPreview({
     pluginApi: ref({ applyUpload: async payload => {
@@ -28,7 +34,7 @@ for (const version of ['plugins.v2', 'plugins.v3']) {
     timelineNeedsRiskyConfirm: ref(false),
     confirmRiskyTimelineOffset: () => true,
     isStreamTarget: () => false,
-    compactTargetName: target => target.basename,
+    compactTargetName,
     seasonLabel: String,
     buildOutputName: (target, item) => `${target.basename}.${item.language_suffix}${item.ext}`,
   })
@@ -53,6 +59,8 @@ for (const version of ['plugins.v2', 'plugins.v3']) {
   assert.equal(submitted.items.length, 1)
   assert.equal(submitted.items[0].language_suffix, 'chi')
   assert.equal(submitted.items[0].ext, '.sup')
+  assert.equal(submitted.items[0].target_id, 'one')
+  assert.equal(submitted.items[0].upload_id, 'sup-one')
   assert.equal(submitted.session_id, 'sup-session')
 }
 console.log('V2/V3 upload preview suffix and submission checks passed')

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, inject, onMounted, watch } from 'vue'
 import { useAutoSubTasks } from '../composables/useAutoSubTasks'
 import RestartDialog from './tasks/RestartDialog.vue'
 import TaskStatusFilter from './tasks/TaskStatusFilter.vue'
@@ -57,6 +57,11 @@ const {
   pluginBase,
 })
 
+const toast = inject('moviepilot:toast', null)
+watch(message, text => {
+  if (text) toast?.success(text)
+})
+
 onMounted(loadTasks)
 </script>
 
@@ -83,8 +88,8 @@ onMounted(loadTasks)
     <VDivider />
 
     <main class="autosub-content">
-      <VAlert v-if="error" class="mb-4" type="error" variant="tonal" :text="error" />
-      <VAlert v-if="message" class="mb-4" type="success" variant="tonal" :text="message" />
+      <VAlert v-if="error" class="mb-4 text-break" density="compact" type="error" variant="tonal" :text="error" />
+      <VAlert v-else-if="message && !toast" class="mb-4 text-break" density="compact" type="success" variant="tonal" :text="message" />
 
       <TaskStatusFilter
         :status-chips="statusChips"
@@ -122,11 +127,20 @@ onMounted(loadTasks)
 
 <style scoped>
 .autosub-page {
+  container: autosub / inline-size;
+  width: 100%;
+  min-width: 0;
   min-height: 100%;
   background: rgb(var(--v-theme-background));
 }
 
 .autosub-content {
   padding: 18px;
+}
+
+@container autosub (max-width: 640px) {
+  .autosub-content {
+    padding: 12px 10px;
+  }
 }
 </style>

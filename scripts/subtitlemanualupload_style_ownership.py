@@ -40,6 +40,9 @@ FRAGMENT_RANGES = [
 ]
 
 COMPONENT_OWNERS = {
+    "plugins.v2/subtitlemanualupload/src/components/Config.vue": ("Config", "keep-with-consuming-component"),
+    "plugins.v2/subtitlemanualupload/src/components/FileLabel.vue": ("FileLabel", "keep-with-consuming-component"),
+    "plugins.v2/subtitlemanualupload/src/components/Page.vue": ("Page", "keep-with-consuming-component"),
     "plugins.v2/subtitlemanualupload/src/components/MediaSearchPanel.vue": ("MediaSearchPanel", "move-in-3.2"),
     "plugins.v2/subtitlemanualupload/src/components/MediaGrid.vue": ("MediaGrid", "move-in-3.2"),
     "plugins.v2/subtitlemanualupload/src/components/TargetDetailPanel.vue": ("TargetDetailPanel", "move-in-3.2"),
@@ -179,7 +182,7 @@ def _template_class_usages(template_sources: list[dict[str, Any]]) -> dict[str, 
                 for selector in re.findall(r"['\"]([A-Za-z_][A-Za-z0-9_-]*)['\"]", expression):
                     add_usage(selector, source_path, line_number, "dynamic-class")
                 if "auto-queue-${task.status}" in expression:
-                    for selector in ("auto-queue-failed", "auto-queue-in_progress", "auto-queue-pending"):
+                    for selector in ("auto-queue-failed", "auto-queue-in_progress", "auto-queue-pending", "auto-queue-retry_wait"):
                         add_usage(selector, source_path, line_number, "dynamic-auto-queue-status")
                 if "aiTaskStatusClass(target)" in expression:
                     add_usage("ai-row-btn", source_path, line_number, "dynamic-ai-target-status")

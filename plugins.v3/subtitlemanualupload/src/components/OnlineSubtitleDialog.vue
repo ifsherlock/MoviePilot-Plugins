@@ -1,4 +1,6 @@
 <script setup>
+import FileLabel from './FileLabel.vue'
+import MultiSelect from './MultiSelect.vue'
 import SubHDVerifyDialog from './SubHDVerifyDialog.vue'
 
 defineProps({
@@ -18,9 +20,7 @@ defineProps({
   onlineSearching: { type: Boolean, default: false },
   onlineError: { type: String, default: '' },
   onlineMessages: { type: Array, default: () => [] },
-  onlineMessagesCollapsed: { type: Boolean, default: false },
   onlineMessageType: { type: String, default: 'info' },
-  onlineMessageSummary: { type: String, default: '' },
   hasOnlineResults: { type: Boolean, default: false },
   filteredOnlineResults: { type: Array, default: () => [] },
   onlineResults: { type: Array, default: () => [] },
@@ -45,7 +45,6 @@ defineEmits([
   'update:modelValue',
   'update:onlineKeyword',
   'update:onlineSelectedProviders',
-  'update:onlineMessagesCollapsed',
   'update:onlineLanguageFilter',
   'update:onlineProviderFilter',
   'update:onlineAiConfirmDialog',
@@ -80,11 +79,13 @@ defineEmits([
           icon="mdi-arrow-left"
           variant="text"
           title="退出搜索"
+          aria-label="退出搜索"
           @click="$emit('close-online-dialog')"
         />
         <div class="online-dialog-heading">
-          <span>{{ onlineTitle || '在线字幕搜索' }}</span>
-          <p>{{ onlineTargets.length }} 个目标 · 下载会进入匹配预览，提交 AI 翻译会直接进入 AI 状态</p>
+          <FileLabel :text="onlineTitle || '在线字幕搜索'" />
+          <p v-if="mobile">{{ onlineTargets.length }} 个目标 · 已选 {{ selectedOnlineResults.length }} 条字幕</p>
+          <p v-else>{{ onlineTargets.length }} 个目标 · 下载会进入匹配预览，提交 AI 翻译会直接进入 AI 状态</p>
         </div>
         <div class="online-title-actions">
           <VBtn
@@ -93,7 +94,7 @@ defineEmits([
             :loading="onlinePreviewDownloading"
             @click="$emit('download-online-preview')"
           >
-            下载并生成预览
+            {{ mobile ? '下载预览' : '下载并生成预览' }}
           </VBtn>
           <VBtn
             color="primary"
@@ -102,7 +103,7 @@ defineEmits([
             :loading="onlineAiDownloading"
             @click="$emit('request-online-ai-translate')"
           >
-            提交 AI 翻译
+            {{ mobile ? 'AI 翻译' : '提交 AI 翻译' }}
           </VBtn>
           <VBtn
             v-if="onlineDownloading"
@@ -121,48 +122,49 @@ defineEmits([
         </div>
       </VCardTitle>
       <VDivider />
-      <VCardActions class="online-search-actions">
-        <VTextField
-          :model-value="onlineKeyword"
-          label="手动关键词（可选）"
-          placeholder="留空按资源名、季集号自动生成"
-          variant="outlined"
-          density="comfortable"
-          hide-details
-          clearable
-          @update:model-value="$emit('update:onlineKeyword', $event)"
-          @keyup.enter="$emit('run-online-search')"
-        />
-        <VSelect
-          :model-value="onlineSelectedProviders"
-          :items="onlineProviderItems"
-          label="字幕源"
-          variant="outlined"
-          density="comfortable"
-          hide-details
-          multiple
-          chips
-          @update:model-value="$emit('update:onlineSelectedProviders', $event)"
-        />
-        <VBtn
-          color="primary"
-          :disabled="!onlineSelectedProviders.length"
-          :loading="onlineSearching"
-          @click="$emit('run-online-search')"
-        >
-          搜索
-        </VBtn>
-        <VBtn
-          v-if="onlineSearching"
-          color="warning"
-          variant="tonal"
-          @click="$emit('stop-online-search')"
-        >
-          停止等待
-        </VBtn>
-      </VCardActions>
-      <VDivider />
-      <VCardText>
+      <VCardText class="online-body">
+        <div class="online-search-actions">
+          <VTextField
+            :model-value="onlineKeyword"
+            :mobile-layout="false"
+            class="online-keyword"
+            label="关键词（可选）"
+            placeholder="留空自动匹配"
+            variant="outlined"
+            density="comfortable"
+            hide-details
+            clearable
+            @update:model-value="$emit('update:onlineKeyword', $event)"
+            @keyup.enter="$emit('run-online-search')"
+          />
+          <MultiSelect
+            :model-value="onlineSelectedProviders"
+            :items="onlineProviderItems"
+            label="字幕源"
+            variant="outlined"
+            density="comfortable"
+            hide-details
+            @update:model-value="$emit('update:onlineSelectedProviders', $event)"
+          />
+          <VBtn
+            v-if="onlineSearching"
+            color="warning"
+            variant="tonal"
+            @click="$emit('stop-online-search')"
+          >
+            停止搜索
+          </VBtn>
+          <VBtn
+            v-else
+            color="primary"
+            :icon="mobile ? 'mdi-magnify' : false"
+            title="搜索字幕"
+            aria-label="搜索字幕"
+            :disabled="!onlineSelectedProviders.length"
+            :text="mobile ? undefined : '搜索'"
+            @click="$emit('run-online-search')"
+          />
+        </div>
         <SubHDVerifyDialog :code="subhdWechatCode" @cancel="$emit('stop-online-download')" />
         <VAlert
           v-if="onlineError"
@@ -172,73 +174,97 @@ defineEmits([
           :text="onlineError"
         />
         <VAlert
-          v-if="onlineMessages.length && !onlineMessagesCollapsed"
+          v-if="onlineMessages.length"
           class="online-message-summary"
           :type="onlineMessageType"
           variant="tonal"
           density="compact"
         >
-          <div class="online-message-summary-content">
-            <span>{{ onlineMessageSummary }}</span>
-            <VBtn
-              size="x-small"
-              variant="text"
-              @click="$emit('update:onlineMessagesCollapsed', true)"
-            >
-              收起
-            </VBtn>
-          </div>
+          <details>
+            <summary>字幕源{{ onlineMessageType === 'warning' ? '异常' : '提示' }} · {{ onlineMessages.length }} 条</summary>
+            <p v-for="(entry, index) in onlineMessages" :key="index">
+              {{ entry.provider ? `${providerName(entry.provider)}：` : '' }}{{ entry.message }}
+            </p>
+          </details>
         </VAlert>
 
         <div class="online-layout">
           <section class="online-results-panel">
             <div class="online-panel-head">
               <div>
-                <div class="section-kicker">自动搜索</div>
-                <h3>选择要下载的字幕</h3>
+                <div v-if="!mobile" class="section-kicker">自动搜索</div>
+                <h3>{{ mobile ? '搜索结果' : '选择要下载的字幕' }}</h3>
               </div>
               <span>{{ hasOnlineResults ? `${filteredOnlineResults.length}/${onlineResults.length} 条结果` : '暂无结果' }}</span>
             </div>
-            <p v-if="hasOnlineResults" class="online-filter-hint">语言、来源各选一项，同时满足；中文仅含单语，双语单独分类。</p>
-            <VChipGroup
-              v-if="hasOnlineResults"
-              :model-value="onlineLanguageFilter"
-              class="online-provider-filter"
-              column
-              mandatory
-              selected-class="online-provider-filter-active"
-              @update:model-value="$emit('update:onlineLanguageFilter', $event)"
-            >
-              <VChip
-                v-for="item in onlineLanguageFilterItems"
-                :key="item.value"
-                :value="item.value"
-                size="small"
-                variant="tonal"
+            <div v-if="mobile && hasOnlineResults" class="online-mobile-filters">
+              <VSelect
+                :model-value="onlineLanguageFilter"
+                :items="onlineLanguageFilterItems"
+                :mobile-layout="false"
+                label="语言"
+                density="compact"
+                hide-details
+                @update:model-value="$emit('update:onlineLanguageFilter', $event)"
               >
-                {{ item.title }}
-              </VChip>
-            </VChipGroup>
-            <VChipGroup
-              v-if="hasOnlineResults"
-              :model-value="onlineProviderFilter"
-              class="online-provider-filter"
-              column
-              mandatory
-              selected-class="online-provider-filter-active"
-              @update:model-value="$emit('update:onlineProviderFilter', $event)"
-            >
-              <VChip
-                v-for="item in onlineProviderFilterItems"
-                :key="item.value"
-                :value="item.value"
-                size="small"
-                variant="tonal"
+                <template #selection="{ item }">
+                  <span class="text-truncate" :title="item.title">{{ item.title }}</span>
+                </template>
+              </VSelect>
+              <VSelect
+                :model-value="onlineProviderFilter"
+                :items="onlineProviderFilterItems"
+                :mobile-layout="false"
+                label="来源"
+                density="compact"
+                hide-details
+                @update:model-value="$emit('update:onlineProviderFilter', $event)"
               >
-                {{ item.title }}
-              </VChip>
-            </VChipGroup>
-            <div v-if="onlineProviderProgressItems.length" class="online-provider-progress">
+                <template #selection="{ item }">
+                  <span class="text-truncate" :title="item.title">{{ item.title }}</span>
+                </template>
+              </VSelect>
+            </div>
+            <template v-else-if="hasOnlineResults">
+              <p class="online-filter-hint">语言、来源各选一项，同时满足；中文仅含单语，双语单独分类。</p>
+              <VChipGroup
+                :model-value="onlineLanguageFilter"
+                class="online-provider-filter"
+                column
+                mandatory
+                selected-class="online-provider-filter-active"
+                @update:model-value="$emit('update:onlineLanguageFilter', $event)"
+              >
+                <VChip
+                  v-for="item in onlineLanguageFilterItems"
+                  :key="item.value"
+                  :value="item.value"
+                  size="small"
+                  variant="tonal"
+                >
+                  {{ item.title }}
+                </VChip>
+              </VChipGroup>
+              <VChipGroup
+                :model-value="onlineProviderFilter"
+                class="online-provider-filter"
+                column
+                mandatory
+                selected-class="online-provider-filter-active"
+                @update:model-value="$emit('update:onlineProviderFilter', $event)"
+              >
+                <VChip
+                  v-for="item in onlineProviderFilterItems"
+                  :key="item.value"
+                  :value="item.value"
+                  size="small"
+                  variant="tonal"
+                >
+                  {{ item.title }}
+                </VChip>
+              </VChipGroup>
+            </template>
+            <div v-if="onlineProviderProgressItems.length && (!mobile || onlineSearching)" class="online-provider-progress">
               <VChip
                 v-for="item in onlineProviderProgressItems"
                 :key="item.provider"
@@ -271,7 +297,10 @@ defineEmits([
                   @update:model-value="value => $emit('toggle-online-result', item, value)"
                 />
                 <div class="online-result-main">
-                  <div class="online-result-title">{{ item.title }}</div>
+                  <div class="online-result-title">
+                    <FileLabel v-if="mobile" :text="item.title" />
+                    <template v-else>{{ item.title }}</template>
+                  </div>
                   <div class="online-result-meta">
                     <span>{{ providerName(item.provider) }}</span>
                     <span>{{ onlineResultMeta(item) }}</span>
@@ -285,11 +314,14 @@ defineEmits([
                 <a
                   v-if="item.page_url"
                   class="online-open-link"
+                  title="查看原网页"
+                  aria-label="查看原网页"
                   :href="item.page_url"
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  查看
+                  <VIcon v-if="mobile" icon="mdi-open-in-new" size="18" />
+                  <template v-else>查看</template>
                 </a>
               </div>
             </div>
@@ -375,6 +407,13 @@ defineEmits([
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.online-dialog-heading {
+  min-width: 0;
+  white-space: normal;
 }
 
 .dialog-title p {
@@ -387,6 +426,7 @@ defineEmits([
 .online-title-actions {
   display: flex;
   flex-shrink: 0;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -394,54 +434,47 @@ defineEmits([
 .mobile-online-dialog-title {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-}
-
-.mobile-online-dialog-title .online-dialog-heading {
-  min-width: 0;
+  align-items: center;
 }
 
 .mobile-online-dialog-title .online-title-actions {
   grid-column: 1 / -1;
-  width: 100%;
-  justify-content: flex-start;
-  overflow-x: auto;
-  padding-top: 4px;
-  scrollbar-width: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.mobile-online-dialog-title .online-title-actions::-webkit-scrollbar {
-  display: none;
-}
-
-.mobile-online-dialog-title .online-title-actions .v-btn {
-  flex: 0 0 auto;
+.mobile-online-dialog-title .online-title-actions > :nth-child(3) {
+  grid-column: 1 / -1;
 }
 
 .online-search-actions {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(220px, 0.7fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.7fr) auto;
+  align-items: center;
   gap: 12px;
-  padding: 14px 18px;
-  background: var(--smu-dialog-bar-bg);
+  margin: 4px 0 16px;
+}
+
+.online-search-actions > *,
+.online-mobile-filters > * {
+  min-width: 0;
+}
+
+.online-body {
+  overflow-wrap: anywhere;
 }
 
 .online-message-summary {
   margin-bottom: 14px;
 }
 
-.online-message-summary-content {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: space-between;
+.online-message-summary summary {
+  cursor: pointer;
 }
 
-.online-message-summary-content span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.online-message-summary p {
+  margin-top: 6px;
+  font-size: 0.875rem;
 }
 
 .online-layout {
@@ -633,14 +666,88 @@ defineEmits([
 }
 
 @media (max-width: 900px) {
-  .online-search-actions,
   .online-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .online-dialog .dialog-title:not(.mobile-online-dialog-title) {
+    flex-direction: column;
+    align-items: stretch;
   }
 
   .online-title-actions {
-    width: 100%;
     justify-content: flex-end;
+  }
+
+  .online-dialog .dialog-title,
+  .online-dialog .online-body {
+    padding: 12px;
+  }
+
+  .mobile-online-dialog-title {
+    font-size: 1.05rem;
+    gap: 8px;
+  }
+
+  .online-title-actions button {
+    min-width: 0;
+    min-height: 40px;
+    padding-inline: 8px;
+    letter-spacing: normal;
+  }
+
+  .online-search-actions {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+  }
+
+  .online-keyword {
+    grid-column: 1 / -1;
+  }
+
+  .online-search-actions button {
+    min-height: 44px;
+    padding-inline: 16px;
+  }
+
+  .online-mobile-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(112px, 100%), 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .online-result-list {
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+  }
+
+  .online-results-panel,
+  .manual-links-panel {
+    padding: 12px;
+    border-radius: 14px;
+  }
+
+  .online-result-card {
+    padding: 8px;
+    gap: 6px;
+    border-radius: 10px;
+  }
+
+  .online-result-title {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .online-open-link {
+    min-height: 40px;
+    min-width: 40px;
+    padding-inline: 8px;
+  }
+
+  .manual-keywords a {
+    max-width: 100%;
   }
 }
 </style>

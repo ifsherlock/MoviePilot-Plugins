@@ -71,12 +71,6 @@ export function useMediaSearch({
     mediaTotal.value = Number(data.total || 0)
     mediaHasMore.value = Boolean(data.has_more)
     medias.value = append ? [...medias.value, ...(data.medias || [])] : (data.medias || [])
-    if (!medias.value.length) {
-      const keyword = searchKeyword.value.trim()
-      message.value = keyword
-        ? '本地资源库里没有匹配的视频目标，请换个关键词试试'
-        : '本地整理记录里暂时没有可用的视频目标'
-    }
   }
 
   async function prefetchMediaPage(page, token) {

@@ -43,9 +43,9 @@ const sourcePolicy = computed({
 
 <template>
   <VDialog v-model="dialog" max-width="520">
-    <VCard rounded="lg">
-      <VCardTitle>重新生成 AI 字幕</VCardTitle>
-      <VCardText>
+    <VCard rounded="lg" class="restart-card">
+      <VCardTitle class="restart-title">重新生成 AI 字幕</VCardTitle>
+      <VCardText class="restart-body">
         <VAlert
           class="mb-4"
           type="info"
@@ -54,15 +54,16 @@ const sourcePolicy = computed({
           :text="`将重新提交 ${restartTargets.length} 个任务；默认沿用原任务来源，并使用当前最新模型配置。`"
         />
         <VSelect
+          :mobile-layout="false"
           v-model="sourcePolicy"
+          class="restart-source"
           :items="restartSourceOptions"
           label="字幕来源"
           hint="改选来源会写入来源变体后缀，如 .aiasr.srt 或 .aiembedded.srt"
           persistent-hint
         />
       </VCardText>
-      <VCardActions>
-        <VSpacer />
+      <VCardActions class="restart-actions">
         <VBtn variant="text" @click="dialog = false">取消</VBtn>
         <VBtn
           color="primary"
@@ -77,3 +78,31 @@ const sourcePolicy = computed({
     </VCard>
   </VDialog>
 </template>
+
+<style scoped>
+.restart-card {
+  container: autosub-restart / inline-size;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.restart-card .restart-title {
+  white-space: normal;
+}
+
+.restart-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+@container autosub-restart (max-width: 400px) {
+  .restart-card .restart-body {
+    padding: 12px 16px !important;
+  }
+
+  .restart-actions button {
+    flex: 1 0 auto;
+    min-height: 38px;
+  }
+}
+</style>

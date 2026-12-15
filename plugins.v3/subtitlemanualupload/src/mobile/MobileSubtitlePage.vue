@@ -12,19 +12,6 @@ defineProps({
 
 <template>
   <main class="smu-mobile-page">
-    <VAlert
-      v-if="view.feedback.error"
-      type="error"
-      variant="tonal"
-      :text="view.feedback.error"
-    />
-    <VAlert
-      v-else-if="view.feedback.message"
-      type="success"
-      variant="tonal"
-      :text="view.feedback.message"
-    />
-
     <MobileSubtitleDetail
       v-if="view.detail.selectedMedia"
       :detail="view.detail"

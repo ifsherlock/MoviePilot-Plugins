@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import FileLabel from './FileLabel.vue'
 import { buildAiStatusDetail } from '../utils/aiStatus'
 
 const props = defineProps({
@@ -59,7 +60,7 @@ const aiStatusDetail = computed(() => buildAiStatusDetail(props.aiStatus))
     >
       <VCardTitle class="dialog-title">
         <div>
-          <span>{{ aiTaskDialogTarget ? `AI 状态 · ${compactTargetName(aiTaskDialogTarget)}` : 'AI 字幕生成状态' }}</span>
+          <FileLabel :text="aiTaskDialogTarget ? `AI 状态 · ${compactTargetName(aiTaskDialogTarget)}` : 'AI 字幕生成状态'" />
           <p>{{ aiSummaryText }} · 状态来自 AI字幕生成(联动版) 队列</p>
         </div>
         <div class="online-title-actions">
@@ -87,14 +88,14 @@ const aiStatusDetail = computed(() => buildAiStatusDetail(props.aiStatus))
           <VBtn
             variant="tonal"
             color="primary"
-            prepend-icon="mdi-refresh"
+            icon="mdi-refresh"
+            title="刷新任务"
+            aria-label="刷新任务"
             :loading="aiTasksLoading"
             @click="$emit('load-ai-tasks')"
-          >
-            刷新
-          </VBtn>
+          />
         </div>
-        <VBtn class="dialog-close-btn" icon="mdi-close" variant="text" @click="$emit('update:modelValue', false)" />
+        <VBtn class="dialog-close-btn" icon="mdi-close" aria-label="关闭任务" variant="text" @click="$emit('update:modelValue', false)" />
       </VCardTitle>
       <VDivider />
       <VCardText>
@@ -107,6 +108,7 @@ const aiStatusDetail = computed(() => buildAiStatusDetail(props.aiStatus))
         />
         <div v-if="aiAvailable && (aiDialogHasScopeTargets || aiTaskDialogTarget || aiDialogTasks.length)" class="ai-restart-options">
           <VSelect
+            :mobile-layout="false"
             :model-value="aiRestartSourcePolicy"
             :items="aiRestartSourceOptions"
             :label="aiDialogSourceLabel"
@@ -116,6 +118,7 @@ const aiStatusDetail = computed(() => buildAiStatusDetail(props.aiStatus))
             @update:model-value="$emit('update:aiRestartSourcePolicy', $event)"
           />
           <VSelect
+            :mobile-layout="false"
             v-if="aiRestartSourcePolicy === 'matched_external'"
             :model-value="aiRestartSubtitlePath"
             class="mt-3"
@@ -126,7 +129,16 @@ const aiStatusDetail = computed(() => buildAiStatusDetail(props.aiStatus))
             persistent-hint
             :disabled="!aiRestartSubtitleOptions.length"
             @update:model-value="$emit('update:aiRestartSubtitlePath', $event)"
-          />
+          >
+            <template #selection="{ item }">
+              <span class="text-truncate" :title="item.title">{{ item.title }}</span>
+            </template>
+            <template #item="{ item, props: optionProps }">
+              <VListItem v-bind="optionProps">
+                <template #title><span class="text-wrap text-break">{{ item.title }}</span></template>
+              </VListItem>
+            </template>
+          </VSelect>
         </div>
         <div v-if="aiDialogTasks.length" class="ai-task-list">
           <div
@@ -147,9 +159,12 @@ const aiStatusDetail = computed(() => buildAiStatusDetail(props.aiStatus))
               <VIcon :icon="aiTaskIconForTask(task)" />
             </div>
             <div class="ai-task-main">
-              <strong>{{ task.target_label || task.video_name }}</strong>
-              <span>{{ task.source_asset_name || task.source_subtitle_name ? `字幕源：${task.source_asset_name || task.source_subtitle_name}` : (task.resolved_source_label || task.source_policy_label || task.video_name) }}</span>
-              <span v-if="task.output_name">输出：{{ task.output_name }}</span>
+              <strong><FileLabel :text="task.target_label || task.video_name || '未知视频'" /></strong>
+              <span v-if="task.source_asset_name || task.source_subtitle_name">
+                <FileLabel :text="`字幕源：${task.source_asset_name || task.source_subtitle_name}`" />
+              </span>
+              <span v-else>{{ task.resolved_source_label || task.source_policy_label }}</span>
+              <span v-if="task.output_name"><FileLabel :text="`输出：${task.output_name}`" /></span>
               <p>{{ aiStatusText(task) }}</p>
             </div>
             <div class="ai-task-time">
@@ -192,13 +207,6 @@ const aiStatusDetail = computed(() => buildAiStatusDetail(props.aiStatus))
 
 .dialog-title > div:first-child {
   min-width: 0;
-}
-
-.dialog-title > div:first-child span {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .dialog-title p {
@@ -314,6 +322,8 @@ const aiStatusDetail = computed(() => buildAiStatusDetail(props.aiStatus))
 
 @media (max-width: 900px) {
   .dialog-title {
+    white-space: normal;
+    overflow-wrap: anywhere;
     grid-template-columns: minmax(0, 1fr) 40px;
   }
 
@@ -331,6 +341,18 @@ const aiStatusDetail = computed(() => buildAiStatusDetail(props.aiStatus))
 }
 
 @media (max-width: 720px) {
+  .ai-task-list {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+
+  .online-title-actions button:not(:last-child) {
+    flex: 1 0 auto;
+    min-width: 0;
+    padding-inline: 8px;
+    letter-spacing: normal;
+  }
+
   .ai-task-row {
     grid-template-columns: auto 42px minmax(0, 1fr);
   }

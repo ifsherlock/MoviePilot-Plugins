@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import FileLabel from '../components/FileLabel.vue'
 
 const props = defineProps({
   target: { type: Object, required: true },
@@ -23,44 +24,45 @@ function toggleSelection(value) {
   <article class="mobile-target-card" :class="{ selected, locked: detail.isLocked(target.id) }">
     <div class="mobile-target-main">
       <VCheckbox
+        class="mobile-target-check"
+        :aria-label="`选择 ${detail.compactTargetName(target)}`"
         :model-value="selected"
         density="compact"
         hide-details
         :disabled="target.writable === false"
         @update:model-value="toggleSelection"
       />
-      <button type="button" class="mobile-target-summary" @click="actions.toggleDetailExpanded(target)">
-        <span class="mobile-target-index">{{ target.media_type === 'tv' ? `E${String(target.episode || 0).padStart(2, '0')}` : 'MOV' }}</span>
+      <button type="button" class="mobile-target-summary" :aria-expanded="expanded" @click="actions.toggleDetailExpanded(target)">
         <span class="mobile-target-copy">
           <strong>{{ detail.compactTargetName(target) }}</strong>
           <small>{{ target.relative_path || target.path || '未提供路径' }}</small>
           <i v-if="target.writable === false">不可写入</i>
         </span>
-        <span v-if="subtitles.length" class="mobile-subtitle-count">{{ subtitles.length }}</span>
         <VIcon :icon="expanded ? 'mdi-chevron-up' : 'mdi-chevron-down'" />
       </button>
     </div>
 
     <div class="mobile-target-actions">
+      <button class="mobile-subtitle-count" type="button" :aria-expanded="expanded" @click="actions.toggleDetailExpanded(target)">
+        {{ subtitles.length ? `字幕 ${subtitles.length}` : '暂无字幕' }}
+      </button>
       <VBtn
-        size="small"
+        icon="mdi-cloud-search-outline"
+        title="搜索此集在线字幕"
+        aria-label="搜索此集在线字幕"
         color="primary"
         variant="tonal"
-        prepend-icon="mdi-cloud-search-outline"
         :disabled="disabled"
         @click="actions.openSingleOnlineSearch(target)"
-      >
-        在线
-      </VBtn>
+      />
       <VBtn
-        size="small"
+        icon="mdi-file-upload-outline"
+        title="上传此集字幕"
+        aria-label="上传此集字幕"
         variant="tonal"
         :disabled="disabled"
         @click="actions.openSingleUpload(target)"
-      >
-        <VIcon start icon="mdi-upload-file" />
-        上传
-      </VBtn>
+      />
       <VMenu location="bottom end">
         <template #activator="{ props: menuProps }">
           <VBtn
@@ -69,6 +71,7 @@ function toggleSelection(value) {
             icon="mdi-dots-vertical"
             variant="text"
             title="更多操作"
+            aria-label="更多操作"
           />
         </template>
         <VList density="compact" min-width="200">
@@ -88,9 +91,9 @@ function toggleSelection(value) {
       </VMenu>
     </div>
 
-    <section v-if="expanded || subtitles.length" class="mobile-target-expanded">
+    <section v-if="expanded" class="mobile-target-expanded">
       <div class="mobile-target-meta">
-        <span>{{ subtitles.length ? `${subtitles.length} 个外挂字幕` : '暂无外挂字幕' }}</span>
+        <FileLabel v-if="target.path || target.relative_path || target.basename" :text="target.path || target.relative_path || target.basename" />
         <span v-if="row.task">AI：{{ detail.aiStatusText(row.task) }}</span>
         <span>{{ detail.timelineResultForTarget(row) }}</span>
         <span v-for="meta in detail.timelineMetaItems(timelineTask?.timeline)" :key="meta">{{ meta }}</span>
@@ -99,8 +102,8 @@ function toggleSelection(value) {
       <div v-if="subtitles.length" class="mobile-subtitle-list">
         <div v-for="subtitle in subtitles" :key="subtitle.path" class="mobile-subtitle-row">
           <div>
-            <strong>{{ subtitle.name }}</strong>
-            <span>{{ detail.formatBytes(subtitle.size) }} · {{ subtitle.modified_at || '未知时间' }}</span>
+            <strong><FileLabel :text="subtitle.name" /></strong>
+            <span>{{ detail.formatBytes(subtitle.size) }} · {{ subtitle.modified_at?.replace('T', ' ').slice(0, 16) || '未知时间' }}</span>
           </div>
           <div class="mobile-subtitle-buttons">
             <VBtn
@@ -143,6 +146,8 @@ function toggleSelection(value) {
 <style scoped>
 .mobile-target-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 8px;
   padding: 9px 10px 10px;
   border: 1px solid var(--smu-border);
@@ -169,33 +174,13 @@ function toggleSelection(value) {
   align-items: center;
 }
 
-.mobile-target-main {
-  align-items: flex-start;
-}
-
-.mobile-target-main :deep(.v-selection-control) {
-  min-height: 30px;
-}
-
 .mobile-target-summary {
-  width: 100%;
+  flex: 1;
   min-width: 0;
   gap: 8px;
   padding: 2px 0 0;
   color: var(--smu-text);
   text-align: left;
-}
-
-.mobile-target-index {
-  display: grid;
-  min-width: 42px;
-  min-height: 28px;
-  place-items: center;
-  border-radius: 7px;
-  background: var(--smu-card-bg-soft);
-  color: var(--smu-text-muted);
-  font-size: 11px;
-  font-weight: 700;
 }
 
 .mobile-target-copy {
@@ -210,6 +195,10 @@ function toggleSelection(value) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.mobile-target-check {
+  flex: 0 0 36px;
 }
 
 .mobile-target-copy strong {
@@ -228,23 +217,28 @@ function toggleSelection(value) {
 }
 
 .mobile-subtitle-count {
+  margin-inline-end: auto;
+  min-height: 40px;
   color: var(--smu-accent);
   font-size: 12px;
   font-weight: 700;
 }
 
-.mobile-target-summary > :deep(.v-icon) {
-  color: var(--smu-text-soft);
+.mobile-target-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
-.mobile-target-actions {
-  justify-content: flex-end;
-  gap: 4px;
-  padding-left: 38px;
+.mobile-target-actions button:not(.mobile-subtitle-count),
+.mobile-subtitle-buttons button {
+  width: 40px;
+  height: 40px;
 }
 
 .mobile-target-expanded {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 9px;
   border-radius: 8px;
@@ -252,6 +246,7 @@ function toggleSelection(value) {
 }
 
 .mobile-target-meta {
+  font-size: 12px;
   flex-wrap: wrap;
   gap: 5px;
 }
@@ -266,11 +261,13 @@ function toggleSelection(value) {
 
 .mobile-subtitle-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
 .mobile-subtitle-row {
-  justify-content: space-between;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
   padding: 8px;
   border: 1px solid var(--smu-border);
@@ -280,11 +277,12 @@ function toggleSelection(value) {
 
 .mobile-subtitle-row > div:first-child {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 190px;
   min-width: 0;
   gap: 3px;
 }
 
-.mobile-subtitle-row strong,
 .mobile-subtitle-row span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -292,7 +290,7 @@ function toggleSelection(value) {
 }
 
 .mobile-subtitle-row strong {
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .mobile-subtitle-row span {

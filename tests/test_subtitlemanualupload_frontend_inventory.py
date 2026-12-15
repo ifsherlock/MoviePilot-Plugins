@@ -17,8 +17,6 @@ ONLINE_DIALOG = APP_PAGE.parent / "OnlineSubtitleDialog.vue"
 AI_TASKS_COMPOSABLE = APP_PAGE.parents[1] / "composables" / "useAiTasks.js"
 AUTO_QUEUE_COMPOSABLE = APP_PAGE.parents[1] / "composables" / "useAutoTransferQueue.js"
 SUBTITLE_API = APP_PAGE.parents[1] / "api" / "subtitleManualUploadApi.js"
-MOBILE_DETAIL = REPO_ROOT / "plugins.v2" / "subtitlemanualupload" / "src" / "mobile" / "MobileSubtitleDetail.vue"
-MOBILE_TARGET_CARD = REPO_ROOT / "plugins.v2" / "subtitlemanualupload" / "src" / "mobile" / "MobileTargetCard.vue"
 
 
 def load_inventory_module():
@@ -99,8 +97,6 @@ def test_frontend_inventory_reports_app_page_contract_surfaces():
 def test_mobile_copy_and_history_layout_stay_isolated_from_desktop_defaults():
     history_source = MATCH_HISTORY_PANEL.read_text(encoding="utf-8")
     online_source = ONLINE_DIALOG.read_text(encoding="utf-8")
-    detail_source = MOBILE_DETAIL.read_text(encoding="utf-8")
-    target_source = MOBILE_TARGET_CARD.read_text(encoding="utf-8")
 
     assert "mobile: { type: Boolean, default: false }" in history_source
     assert "mobile: { type: Boolean, default: false }" in online_source
@@ -111,10 +107,39 @@ def test_mobile_copy_and_history_layout_stay_isolated_from_desktop_defaults():
     assert "正在搜索字幕" in online_source
     assert "搜索无结果，请手动搜索" in online_source
     assert "mobile-online-back-btn" in online_source
-    assert "搜索" in detail_source
-    assert '<VIcon start icon="mdi-upload-file" />' in detail_source
-    assert "在线" in target_source
-    assert '<VIcon start icon="mdi-upload-file" />' in target_source
+
+
+def test_mobile_icon_actions_have_accessible_names_in_both_versions():
+    for version in ("plugins.v2", "plugins.v3"):
+        src = REPO_ROOT / version / "subtitlemanualupload" / "src"
+        for component, search, upload in (
+            ("MobileSubtitleDetail", "批量搜索在线字幕", "批量上传字幕"),
+            ("MobileTargetCard", "搜索此集在线字幕", "上传此集字幕"),
+        ):
+            template = (src / "mobile" / f"{component}.vue").read_text(encoding="utf-8")
+            for icon, label in (("mdi-cloud-search-outline", search), ("mdi-file-upload-outline", upload)):
+                button = template.split(f'icon="{icon}"', 1)[1].split("/>", 1)[0]
+                assert f'aria-label="{label}"' in button
+                assert f'title="{label}"' in button
+
+        tasks = REPO_ROOT / version / "autosubv3" / "src" / "components"
+        toolbar = (tasks / "tasks" / "TaskToolbar.vue").read_text(encoding="utf-8")
+        assert ':aria-label="sortLabel"' in toolbar
+        assert ':aria-label="selectLabel"' in toolbar
+        assert ':aria-pressed="allVisibleSelected"' in toolbar
+
+
+def test_mobile_fields_and_host_feedback_in_both_versions():
+    for version in ("plugins.v2", "plugins.v3"):
+        components = REPO_ROOT / version / "subtitlemanualupload" / "src" / "components"
+        select = (components / "MultiSelect.vue").read_text(encoding="utf-8")
+        assert ':mobile-layout="false"' in select
+        assert '已选 ${modelValue.length} 项' in select
+        assert "$emit('update:modelValue', $event)" in select
+        for page in (components / "AppPage.vue", REPO_ROOT / version / "autosubv3" / "src" / "components" / "Page.vue"):
+            source = page.read_text(encoding="utf-8")
+            assert "inject('moviepilot:toast', null)" in source
+            assert "VSnackbar" not in source
 
 
 def test_desktop_header_and_auto_queue_copy_have_single_owners():

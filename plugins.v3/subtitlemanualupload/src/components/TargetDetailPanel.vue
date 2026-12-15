@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import AiStatusStrip from './AiStatusStrip.vue'
+import FileLabel from './FileLabel.vue'
 
 defineProps({
   selectedMedia: { type: Object, required: true },
@@ -387,8 +388,8 @@ defineExpose({
           <div class="section-kicker">写入结果</div>
           <div v-for="item in lastWritten" :key="item.output_path" class="result-row">
             <div>
-              <strong>{{ item.output_name }}</strong>
-              <span>{{ item.target_label }}</span>
+              <strong><FileLabel :text="item.output_name" /></strong>
+              <span v-if="item.target_label"><FileLabel :text="item.target_label" /></span>
             </div>
             <em>{{ timelineResultText(item) }}</em>
             <div v-if="timelineMetaItems(item).length" class="timeline-meta-list">
@@ -745,6 +746,7 @@ defineExpose({
 
 .result-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding-top: 18px;
   margin-top: 18px;
@@ -752,20 +754,22 @@ defineExpose({
 }
 
 .result-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
   padding: 10px 12px;
   border-radius: 16px;
   background: var(--smu-card-bg);
 }
 
 .result-row div {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 3px;
 }
 
 .result-row .timeline-meta-list {
+  grid-column: 1 / -1;
   display: flex;
   gap: 6px;
 }

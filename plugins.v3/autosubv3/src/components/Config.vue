@@ -181,11 +181,11 @@ function save() {
 <template>
   <div class="autosub-config">
     <VToolbar density="comfortable" color="transparent">
-      <div class="text-h6 ms-3">AI字幕生成配置</div>
+      <div class="text-subtitle-1 ms-3 text-truncate">AI 字幕生成配置</div>
       <VSpacer />
-      <VBtn variant="text" prepend-icon="mdi-format-list-bulleted" @click="emit('switch')">查看任务</VBtn>
-      <VBtn color="primary" variant="tonal" prepend-icon="mdi-content-save" :loading="saving" @click="save">保存</VBtn>
-      <VBtn icon="mdi-close" variant="text" @click="emit('close')" />
+      <VBtn icon="mdi-format-list-bulleted" variant="text" aria-label="查看任务" title="查看任务" @click="emit('switch')" />
+      <VBtn icon="mdi-content-save" color="primary" variant="text" aria-label="保存" title="保存" :loading="saving" @click="save" />
+      <VBtn icon="mdi-close" variant="text" aria-label="关闭" @click="emit('close')" />
     </VToolbar>
     <VDivider />
 
@@ -247,10 +247,10 @@ function save() {
         <div class="section-title">翻译参数</div>
         <VRow>
           <VCol cols="12" md="4">
-            <VTextField v-model="config.context_window" label="上下文窗口大小" placeholder="5" />
+            <VTextField :mobile-layout="false" v-model="config.context_window" label="上下文窗口大小" placeholder="5" />
           </VCol>
           <VCol cols="12" md="4">
-            <VTextField v-model="config.max_retries" label="LLM 请求重试次数" placeholder="3" />
+            <VTextField :mobile-layout="false" v-model="config.max_retries" label="LLM 请求重试次数" placeholder="3" />
           </VCol>
           <VCol cols="12" md="4">
             <VSwitch v-model="config.enable_batch" label="启用批量翻译" hide-details />
@@ -259,10 +259,10 @@ function save() {
 
         <VRow>
           <VCol cols="12" md="6">
-            <VTextField v-model="config.batch_size" label="每批翻译行数" placeholder="20（建议不超过30）" />
+            <VTextField :mobile-layout="false" v-model="config.batch_size" label="每批翻译行数" placeholder="20（建议不超过30）" />
           </VCol>
           <VCol cols="12" md="6">
-            <VTextField v-model="config.parallel_workers" label="并发线程数" placeholder="10" />
+            <VTextField :mobile-layout="false" v-model="config.parallel_workers" label="并发线程数" placeholder="10" />
           </VCol>
         </VRow>
           </section>
@@ -272,6 +272,7 @@ function save() {
         <VRow>
           <VCol cols="12" md="6">
             <VSelect
+              :mobile-layout="false"
               v-model="config.faster_whisper_model"
               :items="whisperModels"
               label="Whisper 模型"
@@ -280,25 +281,25 @@ function save() {
             />
           </VCol>
           <VCol cols="12" md="6">
-            <VSelect v-model="config.subtitle_output_mode" :items="outputModes" label="字幕输出模式" />
+            <VSelect :mobile-layout="false" v-model="config.subtitle_output_mode" :items="outputModes" label="字幕输出模式" />
           </VCol>
         </VRow>
 
         <VRow>
           <VCol cols="12" md="4">
-            <VTextField v-model="config.max_segment_duration" label="每段字幕最大时长（秒）" placeholder="8" />
+            <VTextField :mobile-layout="false" v-model="config.max_segment_duration" label="每段字幕最大时长（秒）" placeholder="8" />
           </VCol>
           <VCol cols="12" md="4">
-            <VTextField v-model="config.max_segment_chars" label="每段字幕最大字符数" placeholder="50" />
+            <VTextField :mobile-layout="false" v-model="config.max_segment_chars" label="每段字幕最大字符数" placeholder="50" />
           </VCol>
           <VCol cols="12" md="4">
-            <VTextField v-model="config.file_size" label="文件最小大小（MB）" placeholder="10" />
+            <VTextField :mobile-layout="false" v-model="config.file_size" label="文件最小大小（MB）" placeholder="10" />
           </VCol>
         </VRow>
 
         <VRow>
           <VCol cols="12" md="6">
-            <VSelect v-model="config.translate_preference" :items="preferences" label="字幕源语言偏好" />
+            <VSelect :mobile-layout="false" v-model="config.translate_preference" :items="preferences" label="字幕源语言偏好" />
           </VCol>
           <VCol cols="12" md="3">
             <VSwitch v-model="config.auto_detect_language" label="自动检测语言" hide-details />
@@ -314,6 +315,7 @@ function save() {
         <VRow>
           <VCol cols="12">
             <VTextarea
+              :mobile-layout="false"
               v-model="config.path_whitelist"
               label="监控路径（每行一个）"
               :rows="3"
@@ -324,6 +326,7 @@ function save() {
           </VCol>
           <VCol cols="12">
             <VTextarea
+              :mobile-layout="false"
               v-model="config.path_list"
               label="媒体路径（手动执行时使用）"
               :rows="3"
@@ -361,6 +364,8 @@ function save() {
 
 <style scoped>
 .autosub-config {
+  container: autosub-config / inline-size;
+  width: 100%;
   background: rgb(var(--v-theme-background));
 }
 
@@ -384,10 +389,26 @@ function save() {
 }
 
 .config-footer {
+  flex-wrap: wrap;
   align-items: center;
   border-top: 1px solid rgba(var(--v-theme-on-surface), 0.12);
   display: flex;
   gap: 10px;
   padding-top: 16px;
+}
+
+@container autosub-config (max-width: 480px) {
+  .config-shell {
+    padding: 12px;
+  }
+
+  .config-footer {
+    gap: 4px;
+  }
+
+  .config-footer button {
+    padding-inline: 8px;
+    letter-spacing: normal;
+  }
 }
 </style>

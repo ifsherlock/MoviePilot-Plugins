@@ -61,7 +61,7 @@ defineEmits([
     </VBtn>
   </div>
   <div v-else-if="rootTab === 'match'" class="empty-state">
-    {{ searching ? '正在读取本地资源...' : '输入关键词搜索；留空搜索会显示最近整理的视频。' }}
+    {{ searching ? '正在读取本地资源...' : '暂无匹配资源，换个关键词或留空搜索最近整理的视频。' }}
   </div>
 </template>
 

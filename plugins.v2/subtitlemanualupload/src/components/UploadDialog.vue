@@ -1,9 +1,11 @@
 <script setup>
 import { ref } from 'vue'
+import FileLabel from './FileLabel.vue'
 
 defineProps({
   modelValue: { type: Boolean, default: false },
   mobile: { type: Boolean, default: false },
+  error: { type: String, default: '' },
   uploadTitle: { type: String, default: '' },
   hasPreviewItems: { type: Boolean, default: false },
   allSelectedPreviewTargetsAreStream: { type: Boolean, default: false },
@@ -86,20 +88,22 @@ function onPickFiles(event) {
       :rounded="mobile ? 0 : 'xl'"
     >
       <VCardTitle class="dialog-title">
-        <span>{{ uploadTitle || '上传字幕' }}</span>
-        <VBtn icon="mdi-close" variant="text" @click="$emit('update:modelValue', false)" />
+        <FileLabel :text="uploadTitle || '上传字幕'" />
+        <VBtn icon="mdi-close" aria-label="关闭上传" variant="text" @click="$emit('update:modelValue', false)" />
       </VCardTitle>
       <VDivider />
-      <VCardActions class="dialog-actions dialog-actions-top">
-        <VBtn variant="text" @click="$emit('update:modelValue', false)">关闭</VBtn>
-        <VSpacer />
+      <VCardActions v-if="!mobile || hasPreviewItems" class="dialog-actions dialog-actions-top">
+        <VBtn v-if="!mobile" variant="text" @click="$emit('update:modelValue', false)">关闭</VBtn>
+        <VSpacer v-if="!mobile" />
         <VBtn
           v-if="hasPreviewItems"
           variant="tonal"
+          :icon="mobile ? 'mdi-folder-refresh-outline' : false"
+          title="重新选择文件"
+          aria-label="重新选择文件"
+          :text="mobile ? undefined : '重新选择文件'"
           @click="$emit('reset-upload-preview')"
-        >
-          重新选择文件
-        </VBtn>
+        />
         <VTooltip
           v-if="hasPreviewItems"
           location="top"
@@ -111,12 +115,13 @@ function onPickFiles(event) {
               class="timeline-action"
             >
               <VSwitch
+                :mobile-layout="false"
                 :model-value="fixTimeline"
                 color="primary"
                 density="comfortable"
                 hide-details
                 :disabled="!timelineAvailable || allSelectedPreviewTargetsAreStream"
-                :label="hasSelectedPreviewStreamTargets ? '智能调轴（STRM跳过）' : '智能调轴'"
+                :label="mobile ? '调轴' : hasSelectedPreviewStreamTargets ? '智能调轴（STRM跳过）' : '智能调轴'"
                 @update:model-value="$emit('update:fixTimeline', $event)"
               />
             </div>
@@ -125,6 +130,7 @@ function onPickFiles(event) {
         <VBtn
           v-if="hasPreviewItems"
           color="success"
+          variant="flat"
           :disabled="!canApply"
           :loading="applying"
           @click="$emit('apply-upload')"
@@ -133,7 +139,9 @@ function onPickFiles(event) {
         </VBtn>
       </VCardActions>
       <VDivider />
-      <VCardText>
+      <VCardText class="upload-body">
+        <p v-if="mobile && hasSelectedPreviewStreamTargets" class="text-caption mb-2">STRM 资源会跳过智能调轴。</p>
+        <VAlert v-if="error" class="mb-3" type="error" variant="tonal" density="compact" :text="error" />
         <div
           v-if="!hasPreviewItems"
           class="dropzone"
@@ -143,7 +151,7 @@ function onPickFiles(event) {
           @dragleave="$emit('dragleave', $event)"
         >
           <div class="dropzone-icon">SRT / ASS / SUP / ZIP / RAR / 7Z</div>
-          <div class="dropzone-title">把字幕或压缩包拖到这里</div>
+          <div class="dropzone-title">{{ mobile ? '添加字幕或压缩包' : '把字幕或压缩包拖到这里' }}</div>
           <div class="dropzone-text">
             支持字幕文件、ZIP、RAR、7Z；RAR / 7Z 默认使用容器内 unar 解压。
           </div>
@@ -180,7 +188,7 @@ function onPickFiles(event) {
         <div v-if="!hasPreviewItems && files.length" class="file-list">
           <div v-for="file in files" :key="`${file.name}-${file.size}`" class="file-row">
             <div>
-              <strong>{{ file.name }}</strong>
+              <strong><FileLabel :text="file.name" /></strong>
               <span>{{ formatBytes(file.size) }}</span>
             </div>
             <VBtn size="small" variant="text" color="error" @click="$emit('remove-file', file)">移除</VBtn>
@@ -190,11 +198,12 @@ function onPickFiles(event) {
         <div v-if="hasPreviewItems" class="preview-list">
           <div class="preview-head">
             <div>
-              <div class="section-kicker">海拉鲁字幕大师</div>
+              <div v-if="!mobile" class="section-kicker">海拉鲁字幕大师</div>
               <h3>确认集数与输出文件名</h3>
             </div>
             <div class="batch-language">
               <VCombobox
+                :mobile-layout="false"
                 :model-value="batchLanguageSuffix"
                 :items="languageSuffixPresets"
                 :return-object="false"
@@ -229,12 +238,12 @@ function onPickFiles(event) {
               @update:model-value="value => $emit('toggle-preview-item', item.upload_id, value)"
             />
             <div class="subtitle-source">
-              <strong>{{ item.source_name }}</strong>
-              <span>
-                {{ item.archive_name ? `来自 ${item.archive_name} · ` : '' }}{{ item.detected_label || '未知语言' }}
-              </span>
+              <strong><FileLabel :text="item.source_name" /></strong>
+              <span v-if="item.archive_name"><FileLabel :text="`来自 ${item.archive_name}`" /></span>
+              <span>{{ item.detected_label || '未知语言' }}</span>
             </div>
             <VSelect
+              :mobile-layout="false"
               :model-value="item.target_id"
               :items="targetSelectItems"
               label="对应集数"
@@ -243,8 +252,18 @@ function onPickFiles(event) {
               hide-details
               :disabled="item.selected === false"
               @update:model-value="value => $emit('update-preview-target', item.upload_id, value)"
-            />
+            >
+              <template #selection="{ item: option }">
+                <span class="text-truncate" :title="option.title">{{ option.title }}</span>
+              </template>
+              <template #item="{ item: option, props: optionProps }">
+                <VListItem v-bind="optionProps">
+                  <template #title><span class="target-option">{{ option.title }}</span></template>
+                </VListItem>
+              </template>
+            </VSelect>
             <VTextField
+              :mobile-layout="false"
               :model-value="item.language_suffix"
               label="语言后缀"
               variant="outlined"
@@ -255,7 +274,7 @@ function onPickFiles(event) {
             />
             <div class="output-name">
               <span>改名为</span>
-              <strong>{{ item.output_name || buildOutputName(uploadTargets.find(target => target.id === item.target_id), item) || '待选择目标' }}</strong>
+              <strong><FileLabel :text="item.output_name || buildOutputName(uploadTargets.find(target => target.id === item.target_id), item) || '待选择目标'" /></strong>
             </div>
           </div>
         </div>
@@ -278,11 +297,10 @@ function onPickFiles(event) {
   gap: 12px;
 }
 
-.dialog-title p {
-  margin: 4px 0 0;
-  color: var(--smu-text-muted);
-  font-size: 12px;
-  font-weight: 400;
+.target-option,
+.upload-body {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .dialog-actions {
@@ -367,6 +385,7 @@ function onPickFiles(event) {
 .file-list,
 .preview-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-top: 16px;
 }
@@ -390,6 +409,7 @@ function onPickFiles(event) {
 .subtitle-source,
 .output-name {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
 }
@@ -429,30 +449,53 @@ function onPickFiles(event) {
   opacity: 0.58;
 }
 
-.subtitle-source strong,
-.output-name strong {
-  word-break: break-word;
+.preview-row > * {
+  min-width: 0;
 }
 
 @media (max-width: 900px) {
+  .upload-dialog .dialog-title,
+  .upload-dialog .upload-body,
+  .upload-dialog .dialog-actions-top {
+    padding: 10px 12px;
+  }
+
+  .upload-dialog .dialog-title {
+    font-size: 1.05rem;
+  }
+
   .preview-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .preview-row > :nth-child(n + 3) {
+    grid-column: 1 / -1;
   }
 
   .preview-head {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .batch-language {
-    grid-template-columns: 1fr;
+    min-width: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .dialog-actions-top {
-    align-items: stretch;
+  .upload-dialog .dialog-actions-top {
+    justify-content: space-between;
   }
 
-  .dialog-actions-top .v-btn {
-    flex: 1 1 auto;
+  .timeline-action {
+    flex: 0 0 auto;
+  }
+
+  .dialog-actions-top button,
+  .batch-language button {
+    padding-inline: 8px;
+    min-width: 0;
+    min-height: 40px;
+    letter-spacing: normal;
   }
 }
 </style>

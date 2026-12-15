@@ -36,7 +36,7 @@ function chooseMediaType(value) {
     <section class="mobile-overview" aria-label="运行概览">
       <div class="mobile-overview-head">
         <div>
-          <div class="mobile-overview-label">海拉鲁字幕大师</div>
+          <div class="mobile-overview-label">插件状态</div>
           <strong>{{ status.enabled ? '运行中' : '未启用' }}</strong>
         </div>
         <span class="mobile-status-dot" :class="{ active: status.enabled }" />
@@ -142,7 +142,8 @@ function chooseMediaType(value) {
         variant="plain"
         hide-details
         clearable
-        placeholder="片名、剧名或文件名"
+        aria-label="搜索片名、剧名或文件名"
+        placeholder="片名或文件名"
         @update:model-value="actions.setSearchKeyword($event)"
       />
       <VBtn
@@ -184,6 +185,8 @@ function chooseMediaType(value) {
 <style scoped>
 .mobile-home {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: var(--smu-mobile-gap);
 }
 
@@ -332,7 +335,14 @@ function chooseMediaType(value) {
   font-size: 16px;
 }
 
+.mobile-section-heading > div {
+  min-width: 0;
+}
+
 .mobile-section-heading p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin: 3px 0 0;
 }
 
@@ -455,13 +465,12 @@ function chooseMediaType(value) {
   backdrop-filter: blur(28px);
 }
 
-.mobile-search-dock :deep(.v-field) {
-  min-height: 40px;
+.mobile-search-dock > * {
+  min-width: 0;
 }
 
-.mobile-search-dock :deep(.v-field__input) {
-  min-width: 0;
-  padding-top: 0;
+.mobile-search-dock :deep(input) {
+  text-overflow: ellipsis;
 }
 
 .mobile-filter-sheet {

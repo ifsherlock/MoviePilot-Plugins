@@ -1,4 +1,6 @@
 <script setup>
+import FileLabel from './FileLabel.vue'
+
 defineProps({
   modelValue: { type: Boolean, default: false },
   mobile: { type: Boolean, default: false },
@@ -49,13 +51,13 @@ defineEmits([
           </VBtn>
           <VBtn
             variant="tonal"
-            prepend-icon="mdi-refresh"
+            icon="mdi-refresh"
+            aria-label="刷新队列"
+            title="刷新队列"
             :disabled="autoQueueMutating"
             @click="$emit('load-auto-transfer-queue')"
-          >
-            刷新
-          </VBtn>
-          <VBtn icon="mdi-close" variant="text" @click="$emit('update:modelValue', false)" />
+          />
+          <VBtn icon="mdi-close" aria-label="关闭队列" variant="text" @click="$emit('update:modelValue', false)" />
         </div>
       </VCardTitle>
       <VDivider />
@@ -79,7 +81,7 @@ defineEmits([
             :class="`auto-queue-${task.status}`"
           >
             <div class="auto-queue-copy">
-              <strong :title="task.target_label || task.title || task.id">{{ task.target_label || task.title || task.id }}</strong>
+              <strong><FileLabel :text="task.target_label || task.title || task.id" /></strong>
               <VTooltip location="top" max-width="520" :text="task.message || task.status">
                 <template #activator="{ props: tooltipProps }">
                   <span v-bind="tooltipProps" class="auto-queue-message">{{ task.message || task.status }}</span>
@@ -179,14 +181,9 @@ defineEmits([
 
 .auto-queue-copy {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 4px;
-}
-
-.auto-queue-copy strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .auto-queue-row span,
@@ -238,9 +235,14 @@ defineEmits([
 @media (max-width: 720px) {
   .dialog-title {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .online-title-actions {
+    flex-wrap: wrap;
+    gap: 6px;
     width: 100%;
     justify-content: flex-end;
   }

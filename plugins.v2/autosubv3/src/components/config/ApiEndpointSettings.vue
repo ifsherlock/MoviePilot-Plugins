@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, inject, reactive, ref, watch } from 'vue'
 
 const props = defineProps({
   api: { type: Object, default: () => ({}) },
@@ -19,6 +19,7 @@ const localEndpoints = ref([])
 const loadingModels = reactive({})
 const testingModels = reactive({})
 const modelOptions = reactive({})
+const toast = inject('moviepilot:toast', null)
 const feedback = reactive({})
 const apiReady = computed(() => typeof props.api?.post === 'function')
 
@@ -98,6 +99,10 @@ function errorMessage(err, fallback) {
 }
 
 function setFeedback(endpointId, type, message) {
+  if (type === 'success' && toast) {
+    toast.success(message)
+    return
+  }
   feedback[endpointId] = { type, message }
 }
 
@@ -207,6 +212,7 @@ async function testModel(endpoint) {
       </div>
       <div class="api-toolbar-actions">
         <VSwitch
+          :mobile-layout="false"
           :model-value="fallbackEnabled"
           label="自动 fallback"
           color="primary"
@@ -242,7 +248,7 @@ async function testModel(endpoint) {
               :color="endpoint.id === activeEndpoint ? 'warning' : undefined"
             />
             <div>
-              <strong>{{ endpoint.name || '未命名线路' }}</strong>
+              <strong :title="endpoint.name">{{ endpoint.name || '未命名线路' }}</strong>
               <span>{{ endpoint.id === activeEndpoint ? '主线路' : `Fallback 顺序 ${index + 1}` }}</span>
             </div>
           </div>
@@ -250,13 +256,14 @@ async function testModel(endpoint) {
             <VBtn
               size="small"
               variant="text"
-              :prepend-icon="endpoint.id === activeEndpoint ? 'mdi-star' : 'mdi-star-outline'"
+              :icon="endpoint.id === activeEndpoint ? 'mdi-star' : 'mdi-star-outline'"
+              :title="endpoint.id === activeEndpoint ? '当前主线路' : '设为主线路'"
+              :aria-label="endpoint.id === activeEndpoint ? '当前主线路' : '设为主线路'"
               :color="endpoint.id === activeEndpoint ? 'warning' : undefined"
               @click="setPrimary(endpoint)"
-            >
-              {{ endpoint.id === activeEndpoint ? '当前主线路' : '设为主线路' }}
-            </VBtn>
+            />
             <VSwitch
+              :mobile-layout="false"
               :model-value="endpoint.enabled"
               label="启用"
               density="compact"
@@ -294,6 +301,7 @@ async function testModel(endpoint) {
         <VRow dense>
           <VCol cols="12" md="4">
             <VTextField
+              :mobile-layout="false"
               v-model="endpoint.name"
               label="线路名称"
               placeholder="主线路 / 备用线路"
@@ -303,6 +311,7 @@ async function testModel(endpoint) {
           </VCol>
           <VCol cols="12" md="8">
             <VTextField
+              :mobile-layout="false"
               v-model="endpoint.api_url"
               label="API URL"
               placeholder="https://api.openai.com"
@@ -312,6 +321,7 @@ async function testModel(endpoint) {
           </VCol>
           <VCol cols="12" md="6">
             <VTextField
+              :mobile-layout="false"
               v-model="endpoint.api_key"
               label="API 密钥"
               type="password"
@@ -323,6 +333,7 @@ async function testModel(endpoint) {
           </VCol>
           <VCol cols="12" md="6">
             <VCombobox
+              :mobile-layout="false"
               :model-value="normalizeModelValue(endpoint.model)"
               :items="endpointModels(endpoint)"
               label="模型"
@@ -336,6 +347,7 @@ async function testModel(endpoint) {
         <div class="endpoint-footer">
           <div class="endpoint-options">
             <VSwitch
+              :mobile-layout="false"
               v-model="endpoint.use_proxy"
               label="使用代理"
               density="compact"
@@ -343,6 +355,7 @@ async function testModel(endpoint) {
               @update:model-value="notifyEndpoints"
             />
             <VSwitch
+              :mobile-layout="false"
               v-model="endpoint.compatible"
               label="URL 已包含版本路径"
               density="compact"
@@ -391,6 +404,8 @@ async function testModel(endpoint) {
 <style scoped>
 .api-endpoint-settings {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 14px;
 }
 
@@ -429,6 +444,7 @@ async function testModel(endpoint) {
 
 .endpoint-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -449,6 +465,10 @@ async function testModel(endpoint) {
 
 .endpoint-header {
   margin-bottom: 12px;
+}
+
+.endpoint-header-actions {
+  flex: none;
 }
 
 .endpoint-identity {
@@ -474,7 +494,7 @@ async function testModel(endpoint) {
   margin-top: 10px;
 }
 
-@media (max-width: 760px) {
+@container autosub-config (max-width: 760px) {
   .api-toolbar,
   .endpoint-header,
   .endpoint-footer {
@@ -482,10 +502,27 @@ async function testModel(endpoint) {
     flex-direction: column;
   }
 
+  .endpoint-header-actions {
+    gap: 2px;
+    justify-content: space-between;
+  }
+
+  .endpoint-header-actions button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .endpoint-identity,
   .api-toolbar-actions,
   .endpoint-header-actions,
   .endpoint-test-actions {
     width: 100%;
   }
+}
+
+.endpoint-identity strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

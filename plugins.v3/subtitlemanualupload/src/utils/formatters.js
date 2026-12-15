@@ -35,7 +35,11 @@ export function compactTargetName(target) {
   const season = Number(target.season || 0)
   const episode = Number(target.episode || 0)
   if (season && episode) {
-    return `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')} · ${target.basename || targetLabel(target)}`
+    const code = `S${String(season).padStart(2, '0')}E${String(episode).padStart(2, '0')}`
+    const name = target.basename || targetLabel(target)
+    // 保持集号在省略号之前，实际文件名和写入目标不变。
+    const title = name.replace(new RegExp(`(?:^|[ ._-]+)${code}(?!\\d)`, 'i'), '').replace(/^[ ._-]+/, '')
+    return title ? `${code} · ${title}` : code
   }
   return target.basename || targetLabel(target)
 }

@@ -59,7 +59,6 @@ export function useOnlineSubtitles({
   const onlineLanguageFilter = ref('all')
   const onlineProviderFilter = ref('all')
   const onlineMessages = ref([])
-  const onlineMessagesCollapsed = ref(false)
   const onlineManualLinks = ref([])
   const onlineProviderProgress = ref({})
   const selectedOnlineResultIds = ref([])
@@ -100,19 +99,6 @@ export function useOnlineSubtitles({
   })
   const canSubmitOnlineAiTranslate = computed(() => {
     return aiAvailable.value && selectedOnlineResults.value.length > 0 && selectedOnlineResults.value.every(isForeignOnlineResult)
-  })
-  const onlineMessageSummary = computed(() => {
-    const messages = onlineMessages.value || []
-    if (!messages.length) return ''
-    const warnings = messages.filter(item => item.level !== 'info')
-    const infos = messages.filter(item => item.level === 'info')
-    const source = warnings.length ? warnings : infos
-    const text = source
-      .slice(0, 3)
-      .map(item => item.provider ? `${providerName(item.provider)}：${item.message}` : item.message)
-      .join('；')
-    const extra = source.length > 3 ? `；另有 ${source.length - 3} 条提示` : ''
-    return `${text}${extra}`
   })
   const onlineMessageType = computed(() => {
     return (onlineMessages.value || []).some(item => item.level !== 'info') ? 'warning' : 'info'
@@ -163,7 +149,6 @@ export function useOnlineSubtitles({
     onlineLanguageFilter.value = 'all'
     onlineProviderFilter.value = 'all'
     onlineMessages.value = []
-    onlineMessagesCollapsed.value = false
     onlineManualLinks.value = []
     onlineProviderProgress.value = {}
     selectedOnlineResultIds.value = []
@@ -227,13 +212,12 @@ export function useOnlineSubtitles({
     onlineLanguageFilter.value = 'all'
     onlineProviderFilter.value = 'all'
     onlineMessages.value = []
-    onlineMessagesCollapsed.value = false
     selectedOnlineResultIds.value = []
     onlineProviderProgress.value = Object.fromEntries(providers.map(provider => [provider, 'searching']))
     const finishSearch = () => {
       if (searchSeq !== onlineSearchSeq) return
       if (!onlineResults.value.length && !onlineMessages.value.length) {
-        onlineMessages.value = [{ level: 'info', message: '没有搜索到可自动下载的字幕，可使用右侧手动搜索链接。' }]
+        onlineMessages.value = [{ level: 'info', message: '没有搜索到可自动下载的字幕，可使用手动搜索链接。' }]
       }
       onlineSearching.value = false
     }
@@ -484,7 +468,6 @@ export function useOnlineSubtitles({
     onlineLanguageFilter,
     onlineProviderFilter,
     onlineMessages,
-    onlineMessagesCollapsed,
     onlineManualLinks,
     onlineProviderProgress,
     selectedOnlineResultIds,
@@ -494,7 +477,6 @@ export function useOnlineSubtitles({
     onlineProviderFilterItems,
     selectedOnlineResults,
     canSubmitOnlineAiTranslate,
-    onlineMessageSummary,
     onlineMessageType,
     onlineProviderProgressItems,
     onlineAiConfirmText,

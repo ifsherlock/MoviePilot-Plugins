@@ -332,7 +332,7 @@ export function useAiTasks({
   async function cancelAiForTargets(scopeTargets) {
     const activeTargets = scopeTargets.filter(target => isAiTaskActive(aiTaskForTarget(target)))
     if (!activeTargets.length) {
-      message.value = '当前范围没有可取消的 AI 字幕任务'
+      message.value = { type: 'warning', text: '当前范围没有可取消的 AI 字幕任务' }
       return
     }
     aiCancelling.value = true
@@ -389,16 +389,16 @@ export function useAiTasks({
       : (aiTaskScopeTargets.value.length ? aiTaskScopeTargets.value : visibleTargets.value)
     const usableTargets = scopeTargets.filter(item => !isLocked(item.id) && item.writable !== false && !isStreamTarget(item))
     if (!usableTargets.length) {
-      message.value = '没有可重新生成 AI 字幕的目标：选中的集数可能都已锁定或是 STRM'
+      message.value = { type: 'warning', text: '没有可重新生成 AI 字幕的目标：选中的集数可能都已锁定或是 STRM' }
       return
     }
     if (aiRestartSourcePolicy.value === 'matched_external' && !aiRestartSubtitlePath.value) {
-      message.value = '请先选择要用于重新生成的外挂 SRT 字幕'
+      message.value = { type: 'warning', text: '请先选择要用于重新生成的外挂 SRT 字幕' }
       return
     }
     const hasExistingTasks = aiDialogHasExistingTasks.value
     if (hasExistingTasks && !taskIds.length) {
-      message.value = '请先勾选可重新生成的 AI 历史任务；锁定、不可写、STRM 或正在处理的任务不能重跑'
+      message.value = { type: 'warning', text: '请先勾选可重新生成的 AI 历史任务；锁定、不可写、STRM 或正在处理的任务不能重跑' }
       return
     }
     const sourcePolicy = !hasExistingTasks && aiRestartSourcePolicy.value === 'reuse'

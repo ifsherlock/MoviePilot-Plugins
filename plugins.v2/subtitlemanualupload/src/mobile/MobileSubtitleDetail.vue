@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import FileLabel from '../components/FileLabel.vue'
 import MobileTargetCard from './MobileTargetCard.vue'
 
 defineProps({
@@ -19,7 +20,7 @@ const bulkActionsOpen = ref(false)
         title="返回资源列表"
         @click="actions.resetSelection()"
       />
-      <span>海拉鲁字幕大师</span>
+      <span>资源详情</span>
       <VBtn
         icon="mdi-refresh"
         variant="text"
@@ -71,24 +72,25 @@ const bulkActionsOpen = ref(false)
         color="primary"
         :disabled="!detail.batchUploadTargets.length"
         :loading="detail.onlineSearching"
-        prepend-icon="mdi-cloud-search-outline"
+        icon="mdi-cloud-search-outline"
+        title="批量搜索在线字幕"
+        aria-label="批量搜索在线字幕"
         @click="actions.openBatchOnlineSearch()"
-      >
-        搜索
-      </VBtn>
+      />
       <VBtn
         color="primary"
         variant="tonal"
+        icon="mdi-file-upload-outline"
+        title="批量上传字幕"
+        aria-label="批量上传字幕"
         :disabled="!detail.unlockedVisibleTargets.length"
         @click="actions.openBatchUpload()"
-      >
-        <VIcon start icon="mdi-upload-file" />
-        上传
-      </VBtn>
+      />
       <VBtn
         icon="mdi-dots-horizontal"
         variant="tonal"
         title="更多批量操作"
+        aria-label="更多批量操作"
         @click="bulkActionsOpen = true"
       />
     </section>
@@ -122,8 +124,8 @@ const bulkActionsOpen = ref(false)
         <h2>写入结果</h2>
       </div>
       <div v-for="item in detail.lastWritten" :key="item.output_path" class="mobile-written-row">
-        <strong>{{ item.output_name }}</strong>
-        <span>{{ item.target_label }}</span>
+        <strong><FileLabel :text="item.output_name" /></strong>
+        <span v-if="item.target_label"><FileLabel :text="item.target_label" /></span>
         <small>{{ detail.timelineResultText(item) }}</small>
       </div>
     </section>
@@ -194,7 +196,9 @@ const bulkActionsOpen = ref(false)
 .mobile-target-list,
 .mobile-written-results {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--smu-mobile-gap);
+  overflow-wrap: anywhere;
 }
 
 .mobile-detail-header,
@@ -296,13 +300,21 @@ const bulkActionsOpen = ref(false)
 }
 
 .mobile-target-actions {
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 2px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
-.mobile-target-actions :deep(.v-btn) {
-  flex: 0 0 auto;
+.mobile-target-actions button:not(:first-child) {
+  width: 44px;
+  height: 44px;
+}
+
+.mobile-target-actions button:first-child {
+  flex: 1 0 auto;
+  padding-inline: 8px;
+  min-width: 0;
+  min-height: 40px;
+  letter-spacing: normal;
 }
 
 .mobile-target-list-head {
@@ -339,6 +351,7 @@ const bulkActionsOpen = ref(false)
 
 .mobile-written-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
   padding: 11px 12px;
 }

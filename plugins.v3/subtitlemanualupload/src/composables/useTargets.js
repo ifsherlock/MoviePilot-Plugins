@@ -6,7 +6,6 @@ export function useTargets({
   errorMessage,
   error,
   message,
-  mediaLabel,
   clearRelatedState,
   beforeLoadTargets,
   afterTargetsLoaded,
@@ -103,10 +102,6 @@ export function useTargets({
       targets.value = data.targets || []
       selectedTargetIds.value = []
       await afterTargetsLoaded?.(targets.value)
-
-      if (!targets.value.length) {
-        message.value = `${mediaLabel(selectedMedia.value)} 没有找到本地可写入的视频文件`
-      }
     } catch (err) {
       error.value = errorMessage(err, '读取本地视频目标失败')
     } finally {

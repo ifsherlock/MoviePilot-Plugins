@@ -29,7 +29,7 @@ const pageRef = ref(null)
 <template>
   <div class="subtitlemanualupload-page-wrapper">
     <VToolbar density="comfortable" class="sticky-toolbar">
-      <div class="text-h6 ms-3">海拉鲁字幕大师</div>
+      <div class="smu-title text-h6 ms-3 text-truncate" title="海拉鲁字幕大师">海拉鲁字幕大师</div>
       <VSpacer />
       <VTooltip v-if="props.show_switch" text="插件设置" location="bottom">
         <template #activator="{ props: tooltipProps }">
@@ -44,11 +44,12 @@ const pageRef = ref(null)
       </VTooltip>
       <VBtn
         icon="mdi-refresh"
+        aria-label="刷新"
         variant="text"
         :loading="pageRef?.loading || pageRef?.refreshing"
         @click="pageRef?.loadStatus()"
       />
-      <VBtn icon="mdi-close" variant="text" @click="emit('close')" />
+      <VBtn icon="mdi-close" aria-label="关闭" variant="text" @click="emit('close')" />
     </VToolbar>
     <VDivider />
 
@@ -68,5 +69,16 @@ const pageRef = ref(null)
   top: 0;
   z-index: 10;
   background: rgb(var(--v-theme-surface));
+}
+
+@media (max-width: 400px) {
+  .sticky-toolbar button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .sticky-toolbar .smu-title {
+    font-size: 1rem !important;
+  }
 }
 </style>

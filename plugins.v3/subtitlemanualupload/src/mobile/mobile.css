@@ -10,11 +10,6 @@
   font-family: "LXGW WenKai Screen", "Noto Serif SC", "PingFang SC", sans-serif;
 }
 
-.smu-mobile-page .v-alert {
-  margin-bottom: var(--smu-mobile-gap);
-  border-radius: var(--smu-mobile-radius);
-}
-
 .smu-mobile-history {
   display: grid;
   gap: var(--smu-mobile-gap);
@@ -43,11 +38,12 @@
   border-radius: 0 !important;
 }
 
-.smu-mobile-dialog-card .v-card__title {
+.smu-mobile-dialog-card > .dialog-title {
   padding-top: max(16px, env(safe-area-inset-top));
 }
 
-.smu-mobile-dialog-card .v-card__text {
+.smu-mobile-dialog-card > .online-body,
+.smu-mobile-dialog-card > .upload-body {
   padding-bottom: max(24px, env(safe-area-inset-bottom));
 }
 

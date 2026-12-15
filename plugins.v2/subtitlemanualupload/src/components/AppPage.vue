@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import '../styles/theme.css'
 import { createSubtitleManualUploadApi } from '../api/subtitleManualUploadApi'
 import { aiRestartSourceOptions, useAiTasks } from '../composables/useAiTasks'
@@ -74,12 +74,25 @@ const isMobileViewport = useMobileViewport()
 const pluginBase = computed(() => `plugin/${props.pluginId || 'SubtitleManualUpload'}`)
 const pluginApi = computed(() => createSubtitleManualUploadApi(props.api, pluginBase))
 const clearing = ref(false)
+const toast = inject('moviepilot:toast', null)
 const message = ref('')
+const notice = computed(() => typeof message.value === 'string'
+  ? { type: 'success', text: message.value }
+  : message.value)
+
+// 主程序已处理请求错误。仅转发操作结果，保留当前页面的错误详情。
+watch(notice, ({ type, text }) => {
+  if (!text || !toast?.[type]) return
+  toast[type](text)
+  message.value = ''
+}, { flush: 'sync' })
+
 const error = ref('')
 const settingsOpen = ref(false)
 
 function handleSettingsSaved() {
   settingsOpen.value = false
+  message.value = '字幕配置已保存'
   loadStatus()
 }
 
@@ -116,7 +129,6 @@ const {
   errorMessage,
   error,
   message,
-  mediaLabel,
   clearRelatedState() {
     clearUploadPreviewState()
     resetAiTasks()
@@ -450,7 +462,6 @@ const {
   onlineLanguageFilter,
   onlineProviderFilter,
   onlineMessages,
-  onlineMessagesCollapsed,
   onlineManualLinks,
   selectedOnlineResultIds,
   hasOnlineResults,
@@ -459,7 +470,6 @@ const {
   onlineProviderFilterItems,
   selectedOnlineResults,
   canSubmitOnlineAiTranslate,
-  onlineMessageSummary,
   onlineMessageType,
   onlineProviderProgressItems,
   onlineAiConfirmText,
@@ -670,10 +680,6 @@ async function clearSelectedSubtitles() {
 // The mobile renderer consumes this view model only. Requests, polling, and write
 // guards stay in the domain composables above so desktop and mobile never diverge.
 const mobileView = reactive({
-  feedback: {
-    error,
-    message,
-  },
   home: {
     rootTab,
     status,
@@ -890,6 +896,16 @@ defineExpose({
     @saved="handleSettingsSaved"
   />
 
+  <VAlert
+    v-if="!uploadDialog && (error || notice.text)"
+    class="ma-3 text-break"
+    :type="error ? 'error' : notice.type"
+    variant="tonal"
+    density="compact"
+    closable
+    :text="error || notice.text"
+    @click:close="error = ''; message = ''"
+  />
   <MobileSubtitlePage
     v-if="isMobileViewport"
     :view="mobileView"
@@ -913,21 +929,6 @@ defineExpose({
         匹配历史
       </button>
     </div>
-
-    <VAlert
-      v-if="error"
-      class="mb-4"
-      type="error"
-      variant="tonal"
-      :text="error"
-    />
-    <VAlert
-      v-else-if="message"
-      class="mb-4"
-      type="success"
-      variant="tonal"
-      :text="message"
-    />
 
     <section v-if="!selectedMedia" class="media-stage">
       <MediaSearchPanel
@@ -1144,7 +1145,6 @@ defineExpose({
       :mobile="isMobileViewport"
       v-model:online-keyword="onlineKeyword"
       v-model:online-selected-providers="onlineSelectedProviders"
-      v-model:online-messages-collapsed="onlineMessagesCollapsed"
       v-model:online-language-filter="onlineLanguageFilter"
       v-model:online-provider-filter="onlineProviderFilter"
       v-model:online-ai-confirm-dialog="onlineAiConfirmDialog"
@@ -1160,7 +1160,6 @@ defineExpose({
       :online-error="onlineError"
       :online-messages="onlineMessages"
       :online-message-type="onlineMessageType"
-      :online-message-summary="onlineMessageSummary"
       :has-online-results="hasOnlineResults"
       :filtered-online-results="filteredOnlineResults"
       :online-results="onlineResults"
@@ -1188,6 +1187,7 @@ defineExpose({
     />
   <UploadDialog
       v-model="uploadDialog"
+      :error="error"
       :mobile="isMobileViewport"
       v-model:fix-timeline="fixTimeline"
       v-model:batch-language-suffix="batchLanguageSuffix"

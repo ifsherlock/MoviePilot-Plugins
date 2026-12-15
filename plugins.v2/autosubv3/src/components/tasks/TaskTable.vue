@@ -1,4 +1,6 @@
 <script setup>
+import { reactive } from 'vue'
+
 defineProps({
   loading: {
     type: Boolean,
@@ -48,18 +50,32 @@ function statusColor(task) {
   }[task?.status] || 'default'
 }
 
-function pathParts(path) {
-  const text = String(path || '')
-  const match = text.match(/^(.*?[\\/])((?:Season|S\d{1,2})[^\\/]*(?:[\\/].*)?)$/i)
-  if (match) return [match[1], match[2]]
-  if (text.length > 72) return [text.slice(0, 72), text.slice(72)]
-  return [text]
+const expanded = reactive(new Set())
+
+function toggleDetails(id) {
+  if (expanded.has(id)) expanded.delete(id)
+  else expanded.add(id)
+}
+
+// 分段只影响省略位置，展开时按原顺序显示完整文件名。
+function nameParts(name) {
+  const text = String(name || '未知视频')
+  const suffix = text.match(/\.[a-z0-9]{1,8}$/i)?.[0] || ''
+  const stem = text.slice(0, text.length - suffix.length)
+  const episode = stem.match(/S\d{1,3}E\d{1,4}|第\s*\d+\s*[集话話]|\bEP?\d{1,4}(?!\d)/i)
+  if (!episode) return { prefix: stem, suffix }
+  return {
+    prefix: stem.slice(0, episode.index),
+    episode: episode[0],
+    extra: stem.slice(episode.index + episode[0].length),
+    suffix,
+  }
 }
 
 function sourceText(task) {
-  const source = task?.resolved_source_label || task?.source_policy_label || task?.source_label || task?.source || ''
-  const asset = task?.source_asset_name || task?.source_subtitle_name || ''
-  return asset ? `${source} · ${asset}` : source
+  const source = task.resolved_source_label || task.source_policy_label
+  const asset = task.source_asset_name || task.source_subtitle_name
+  return [source, asset].filter(Boolean).join(' · ')
 }
 </script>
 
@@ -75,36 +91,45 @@ function sourceText(task) {
       :class="{ selected: selectedTaskIds.includes(task.task_id) }"
     >
       <VCheckbox
+        class="task-check"
+        :aria-label="`选择 ${task.video_name || '未知视频'}`"
         :model-value="selectedTaskIds.includes(task.task_id)"
         density="compact"
         hide-details
         @update:model-value="value => emit('toggle-task', task, value)"
       />
       <div class="task-main">
-        <div class="task-title">
-          <strong>{{ task.video_name || '未知视频' }}</strong>
-          <VChip size="x-small" variant="tonal" :color="statusColor(task)">
-            {{ task.status_label || task.status }}
-          </VChip>
-        </div>
-        <div class="task-path">
-          <template v-for="(part, index) in pathParts(task.video_file)" :key="`${task.task_id}-${index}`">
-            <span>{{ part }}</span>
-            <br v-if="index === 0 && pathParts(task.video_file).length > 1">
-          </template>
-        </div>
-        <div class="task-meta">
-          <span>{{ task.source_label || task.source }}</span>
-          <span v-if="sourceText(task)">{{ sourceText(task) }}</span>
-          <span v-if="task.output_name">输出：{{ task.output_name }}</span>
-          <span>{{ task.add_time || '-' }}</span>
-          <span>{{ task.complete_time || '-' }}</span>
-        </div>
-        <VTooltip v-if="task.status === 'failed' && task.message" location="top" max-width="560">
+        <button
+          type="button"
+          class="task-summary"
+          :aria-expanded="expanded.has(task.task_id)"
+          @click="toggleDetails(task.task_id)"
+        >
+          <span class="task-title">
+            <strong class="task-name" :title="task.video_name">
+              <template v-for="(part, key) in nameParts(task.video_name)" :key="key">
+                <span v-if="part" :class="`name-${key}`">{{ part }}</span>
+              </template>
+            </strong>
+            <VChip class="task-status" size="x-small" variant="tonal" :color="statusColor(task)">
+              {{ task.status_label || task.status }}
+            </VChip>
+            <VIcon class="task-chevron" size="18" icon="mdi-chevron-down" />
+          </span>
+          <span v-if="task.video_file" class="task-path">{{ task.video_file }}</span>
+          <span class="task-meta">
+            <span>{{ task.source_label || task.source }}</span>
+            <span v-if="sourceText(task)">{{ sourceText(task) }}</span>
+            <span v-if="task.output_name">输出：{{ task.output_name }}</span>
+            <span class="task-time">添加：{{ task.add_time || '-' }}</span>
+            <span class="task-time">完成：{{ task.complete_time || '-' }}</span>
+          </span>
+        </button>
+        <VTooltip v-if="task.status === 'failed' && task.message" location="top" max-width="min(560px, 90vw)">
           <template #activator="{ props: tooltipProps }">
             <div v-bind="tooltipProps" class="task-message task-message-error">{{ task.message }}</div>
           </template>
-          <span>{{ task.message }}</span>
+          <span class="task-error-text">{{ task.message }}</span>
         </VTooltip>
         <div v-else-if="task.message" class="task-message">{{ task.message }}</div>
       </div>
@@ -120,12 +145,13 @@ function sourceText(task) {
         </VBtn>
         <VBtn
           size="small"
+          aria-label="重新生成（重试）"
           color="primary"
           variant="tonal"
           :disabled="!canRestartTask(task) || operating"
           @click="emit('restart', task)"
         >
-          重新生成
+          <span class="action-long">重新生成</span><span class="action-short">重试</span>
         </VBtn>
         <VBtn
           size="small"
@@ -144,6 +170,7 @@ function sourceText(task) {
 <style scoped>
 .task-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -162,29 +189,88 @@ function sourceText(task) {
   border-color: rgba(var(--v-theme-primary), 0.45);
 }
 
+.task-check {
+  align-self: start;
+}
+
+.task-main,
+.task-meta > span {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.task-summary {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.task-summary:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+
 .task-title {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  margin-bottom: 6px;
+  min-height: 40px;
+}
+
+.task-name {
+  min-width: 0;
+  flex: 1;
+}
+
+.task-status,
+.task-chevron {
+  flex: none;
+}
+
+.task-summary[aria-expanded="true"] .task-chevron {
+  transform: rotate(180deg);
 }
 
 .task-path {
+  display: block;
   color: rgba(var(--v-theme-on-surface), 0.74);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   line-height: 1.55;
-  overflow-wrap: anywhere;
 }
 
 .task-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 4px 10px;
   margin-top: 6px;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: rgba(var(--v-theme-on-surface), 0.68);
   font-size: 12px;
+}
+
+.task-summary[aria-expanded="true"] {
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.task-summary[aria-expanded="true"] .task-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.task-summary[aria-expanded="true"] ~ .task-message,
+.task-error-text {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .task-message {
@@ -204,8 +290,13 @@ function sourceText(task) {
   cursor: help;
 }
 
+.action-short {
+  display: none;
+}
+
 .task-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -217,13 +308,95 @@ function sourceText(task) {
   text-align: center;
 }
 
-@media (max-width: 760px) {
+@container autosub (max-width: 760px) {
   .task-row {
-    grid-template-columns: 36px minmax(0, 1fr);
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 8px 4px;
+    padding: 6px 10px 10px;
+  }
+
+  .task-title {
+    gap: 4px;
+    font-size: 0.9375rem;
+  }
+
+  .task-summary[aria-expanded="false"] .task-name {
+    display: flex;
+    overflow: hidden;
+    white-space: pre;
+  }
+
+  .task-summary[aria-expanded="false"] :is(.name-prefix, .name-extra, .task-path, .task-meta > span) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .task-summary[aria-expanded="false"] :is(.name-episode, .name-suffix) {
+    flex: none;
+  }
+
+  .task-summary[aria-expanded="false"] .name-extra {
+    flex-shrink: 4;
+    max-width: 34%;
+  }
+
+  .task-summary[aria-expanded="false"] .task-time {
+    display: none;
   }
 
   .task-actions {
-    grid-column: 2;
+    grid-column: 1 / -1;
+    gap: 6px;
+  }
+
+  .task-actions button {
+    flex: 1 0 auto;
+    min-height: 40px;
+    padding-inline: 8px;
+  }
+}
+
+@container autosub (max-width: 480px) {
+  .task-check {
+    grid-area: 1 / 1;
+    z-index: 1;
+  }
+
+  .task-main {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+
+  .task-title {
+    padding-inline-start: 36px;
+  }
+
+  .action-short {
+    display: inline;
+  }
+
+  .action-long {
+    display: none;
+  }
+}
+
+@container autosub (max-width: 320px) {
+  .task-title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 40px auto;
+    gap: 0;
+    padding-inline-start: 0;
+    margin-bottom: 4px;
+  }
+
+  .task-status {
+    justify-self: start;
+    margin-inline-start: 36px;
+  }
+
+  .task-name {
+    grid-area: 2 / 1 / 3 / -1;
   }
 }
 </style>

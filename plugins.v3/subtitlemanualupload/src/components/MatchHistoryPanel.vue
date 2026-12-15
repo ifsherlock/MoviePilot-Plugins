@@ -1,4 +1,6 @@
 <script setup>
+import FileLabel from './FileLabel.vue'
+
 defineProps({
   mobile: { type: Boolean, default: false },
   rootTab: { type: String, default: 'match' },
@@ -237,7 +239,10 @@ defineEmits(['load-more-match-history'])
                   </VBtn>
                 </div>
                 <div v-if="historyTargetExpanded(target)" class="history-subtitle-children">
-                  <div class="episode-path">{{ target.relative_path }}</div>
+                  <div v-if="target.relative_path" class="episode-path">
+                    <FileLabel v-if="mobile" :text="target.relative_path" />
+                    <template v-else>{{ target.relative_path }}</template>
+                  </div>
                   <div v-if="target.timeline_task" class="history-status compact-status">
                     <span>调轴：{{ timelineTaskText(target.timeline_task) }}</span>
                     <span
@@ -255,7 +260,10 @@ defineEmits(['load-more-match-history'])
                       class="subtitle-history-item"
                     >
                       <div class="subtitle-history-copy">
-                        <strong>{{ subtitle.name }}</strong>
+                        <strong>
+                          <FileLabel v-if="mobile" :text="subtitle.name" />
+                          <template v-else>{{ subtitle.name }}</template>
+                        </strong>
                         <span>{{ formatBytes(subtitle.size) }} · {{ subtitle.modified_at || '未知时间' }}</span>
                       </div>
                       <div class="subtitle-history-actions">
@@ -624,7 +632,7 @@ defineEmits(['load-more-match-history'])
   background: var(--smu-card-bg);
 }
 
-.subtitle-history-actions .v-btn {
+.subtitle-history-actions button {
   min-width: 52px;
 }
 
@@ -658,7 +666,7 @@ defineEmits(['load-more-match-history'])
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .history-episode-row > .v-btn {
+  .history-episode-row > button:last-child {
     grid-column: 2;
     justify-self: start;
   }
@@ -678,8 +686,12 @@ defineEmits(['load-more-match-history'])
     flex-direction: column;
   }
 
+  .subtitle-history-copy,
   .subtitle-history-actions {
     width: 100%;
+  }
+
+  .subtitle-history-actions {
     justify-content: flex-end;
   }
 }
