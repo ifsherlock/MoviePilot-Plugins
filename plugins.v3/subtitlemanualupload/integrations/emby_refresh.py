@@ -12,8 +12,8 @@ _EXTERNAL_SUBTITLE_SCAN_TASK_KEYS = (
 _REQUEST_TIMEOUT_SECONDS = 15
 
 
-class EmbyRefreshService:
-    """Scan external subtitles on configured Emby servers."""
+class EmbyConnection:
+    """Reuse enabled MoviePilot instances and the host HTTP client."""
 
     def __init__(self, logger: Any) -> None:
         self._logger = logger
@@ -36,6 +36,7 @@ class EmbyRefreshService:
                 name or "default": service.instance
                 for name, service in services.items()
                 if getattr(service, "instance", None) is not None
+                and str(getattr(service, "type", "")).lower() == "emby"
                 and not self._is_inactive(service.instance)
             }
             if instances:
@@ -49,7 +50,10 @@ class EmbyRefreshService:
                     raise
                 module_manager = import_module("app.core.module").ModuleManager
             module = module_manager().get_running_module("EmbyModule")
-            return dict(module.get_instances()) if module else {}
+            if not module:
+                return {}
+            return {name: instance for name, instance in module.get_instances().items()
+                    if not self._is_inactive(instance)}
         except Exception as exc:
             self._logger.warning("[SubtitleManualUpload] 读取 MoviePilot Emby 实例失败: %s", exc)
             return {}
@@ -59,6 +63,19 @@ class EmbyRefreshService:
         inactive = getattr(instance, "is_inactive", None)
         return bool(inactive()) if callable(inactive) else False
 
+    @staticmethod
+    def _request_utils() -> Any:
+        """Load the MoviePilot HTTP wrapper from either supported generation."""
+        try:
+            module = import_module("app.adapters.network.http")
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"app.adapters", "app.adapters.network", "app.adapters.network.http"}:
+                raise
+            module = import_module("app.utils.http")
+        return module.RequestUtils()
+
+
+class EmbyRefreshService(EmbyConnection):
     def refresh_for_videos(self, targets: Iterable[dict[str, Any]]) -> bool:
         """Prefer Strm Assistant's external subtitle task, then refresh the library if absent."""
         if not any(target for target in targets):
@@ -170,14 +187,3 @@ class EmbyRefreshService:
             return False
         self._logger.info("[SubtitleManualUpload] 已触发 Emby 全库刷新 name=%s", name)
         return True
-
-    @staticmethod
-    def _request_utils() -> Any:
-        """Load the MoviePilot HTTP wrapper from either supported generation."""
-        try:
-            module = import_module("app.adapters.network.http")
-        except ModuleNotFoundError as exc:
-            if exc.name not in {"app.adapters", "app.adapters.network", "app.adapters.network.http"}:
-                raise
-            module = import_module("app.utils.http")
-        return module.RequestUtils()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import os
 import threading
 import types
 from collections import OrderedDict
@@ -38,7 +39,7 @@ def queue_env(sup_modules):
             _normalize_text=lambda value: str(value or ""),
             _hash_text=lambda value: hashlib.sha256(value.encode()).hexdigest(),
             _safe_int=lambda value, default=0: int(value or default),
-            _entry_filesystem_signature=lambda entry: entry.get("signature", "original"),
+            _entry_filesystem_signature=sup_modules.load("catalog.target_normalizers").entry_filesystem_signature,
             _json_clone=copy.deepcopy,
             _timestamp_iso=lambda value: str(value) if value else "",
             services=types.SimpleNamespace(local_media_catalog=lambda: types.SimpleNamespace(
@@ -66,6 +67,178 @@ def queued_task(env, **fields):
 
 
 NO_SUBTITLE = {"status": "failed", "reason_code": "no_subtitle", "reason": "未找到字幕"}
+
+
+def test_video_key_ignores_directory_changes_but_tracks_storage_size_and_mtime(queue_env, tmp_path, sup_modules):
+    env = queue_env
+    video = tmp_path / "movie.mkv"
+    video.write_bytes(b"video")
+    target = entry(path=str(video))
+    cache_signature = sup_modules.load("catalog.target_normalizers").entry_filesystem_signature
+    original_signature = cache_signature(target)
+    key = env.queue.entry_key(target)
+    assert env.queue.enqueue_entries([target]) == (1, 0)
+    directory_time = tmp_path.stat().st_mtime_ns
+    (tmp_path / "movie.zh.srt").write_bytes(b"subtitle")
+    os.utime(tmp_path, ns=(directory_time, directory_time + 10_000_000_000))
+    assert cache_signature(target) != original_signature
+    assert env.queue.entry_key({**target, "id": "new-history-id", "storage": "local"}) == key
+    assert env.queue.entry_key({**target, "storage": "other"}) != key
+    assert env.queue.enqueue_entries([target]) == (0, 1)
+    env.clock.now += 301
+    assert env.queue.enqueue_entries([target]) == (0, 1)
+    stamp = video.stat().st_mtime_ns
+    video.write_bytes(b"longer video")
+    os.utime(video, ns=(stamp, stamp))
+    assert env.queue.enqueue_entries([target]) == (1, 0)
+    os.utime(video, ns=(stamp, stamp + 10_000_000_000))
+    owner, queue = env.make()
+    queue.restore()
+    assert queue.enqueue_entries([target]) == (1, 0)
+    assert len(owner._auto_transfer_tasks) == 3
+
+
+def test_trusted_history_uses_event_metadata_without_accessing_video(queue_env, monkeypatch):
+    queue_env.owner._trust_transfer_history_paths = True
+    target = entry(origin="transfer_history", size=123)
+    with monkeypatch.context() as patch:
+        patch.setattr("pathlib.Path.stat", Mock(side_effect=AssertionError("unexpected video stat")))
+        key = queue_env.queue.entry_key(target)
+        assert key != queue_env.queue.entry_key({**target, "size": 456})
+
+
+def test_old_active_keys_merge_without_resetting_retry_progress(queue_env):
+    env = queue_env
+    task = queued_task(env)
+    env.queue.finish_task(task["id"], NO_SUBTITLE)
+    payload = env.storage["auto_transfer_queue"]
+    payload["version"] = 1
+    saved = payload["tasks"][0]
+    saved.update(entry_key="old-key", group_key="old-key", auto_retry_count=2)
+    payload["tasks"].insert(0, {**saved, "id": "duplicate", "entry_key": "other-key",
+                                "group_key": "other-key", "status": "in_progress", "auto_retry_count": 0})
+    owner, queue = env.make()
+    queue.restore()
+    restored = owner._auto_transfer_tasks[task["id"]]
+    assert restored["entry_key"] == restored["group_key"] == queue.entry_key(entry())
+    assert restored["next_run_ts"] == task["next_run_ts"]
+    assert queue.summary()["active"] == 1
+    assert queue.enqueue_entries([entry()]) == (0, 1)
+    env.clock.now = restored["next_run_ts"]
+    batch, _ = queue.claim_next_batch()
+    assert [(item["id"], item["auto_retry_count"]) for item in batch] == [(task["id"], 3)]
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_exhausted_history_blocks_reimport_but_allows_manual_retry_and_replacement(queue_env, tmp_path, legacy):
+    env = queue_env
+    video = tmp_path / "movie.mkv"
+    video.write_bytes(b"video")
+    target = entry(path=str(video))
+    env.owner._auto_transfer_retry_max_attempts = 1
+    task = queued_task(env, path=str(video))
+    env.queue.finish_task(task["id"], NO_SUBTITLE)
+    env.clock.now = task["next_run_ts"]
+    env.queue.claim_next_batch()
+    env.queue.finish_task(task["id"], NO_SUBTITLE)
+    assert env.queue.enqueue_entries([target]) == (0, 1)
+    if legacy:
+        payload = env.storage["auto_transfer_queue"]
+        payload["version"] = 1
+        payload["tasks"][0].update(entry_key="legacy", group_key="legacy")
+        payload["tasks"][0].pop("auto_retry_exhausted", None)
+    owner, queue = env.make()
+    queue.restore()
+    assert queue.enqueue_entries([target]) == (0, 1)
+    assert queue.retry_task(task["id"])
+    retried = queue.claim_next_batch()[0][0]
+    assert retried["id"] == task["id"] and retried["retry_count"] == 1
+    queue.finish_task(task["id"], NO_SUBTITLE)
+    video.write_bytes(b"a new version")
+    assert queue.enqueue_entries([target]) == (1, 0)
+    assert len(owner._auto_transfer_tasks) == 2
+
+
+def test_blocked_reimport_does_not_renew_dedupe_after_history_cleanup(queue_env):
+    env = queue_env
+    env.owner._auto_transfer_retry_max_attempts = 1
+    task = queued_task(env)
+    env.queue.finish_task(task["id"], NO_SUBTITLE)
+    env.clock.now = task["next_run_ts"]
+    env.queue.claim_next_batch()
+    env.queue.finish_task(task["id"], NO_SUBTITLE)
+    assert env.queue.enqueue_entries([entry()]) == (0, 1)
+    assert env.queue.clear_history() == 1
+    assert env.queue.enqueue_entries([entry()]) == (1, 0)
+
+
+def test_emby_wait_uses_original_deadline_and_budget_across_restarts(queue_env):
+    env = queue_env
+    task = queued_task(env)
+    claimed = env.queue.claim_next_batch()[0][0]
+    env.clock.now += 73
+    assert env.queue.can_wait_for_emby(claimed)
+    env.queue.finish_tasks({task["id"]: {"status": "wait_emby", "reason": "等待 Emby 入库"}})
+    assert task["status"] == "pending" and task["active"]
+    assert task["next_run_ts"] == task["created_ts"] + 300
+    assert task["message"] == "等待 Emby 入库"
+    assert not env.queue.can_wait_for_emby(task)
+    env.clock.now = task["next_run_ts"] - 1
+    owner, queue = env.make()
+    queue.restore()
+    restored = owner._auto_transfer_tasks[task["id"]]
+    assert not queue.can_wait_for_emby(restored)
+    queue.finish_tasks({task["id"]: {"status": "wait_emby"}})
+    assert restored["next_run_ts"] == task["created_ts"] + 300
+    assert queue.enqueue_entries([entry()]) == (0, 1)
+    assert queue.claim_next_batch() == ([], 1)
+    env.clock.now += 1
+    _, queue = env.make()
+    queue.restore()
+    batch, delay = queue.claim_next_batch()
+    assert delay == 0 and len(batch) == 1
+    resumed = batch[0]
+    assert resumed["id"] == task["id"] and not queue.can_wait_for_emby(resumed)
+    assert resumed["auto_retry_count"] == resumed.get("retry_count", 0) == 0
+    queue.finish_task(task["id"], NO_SUBTITLE)
+    assert queue.summary()["retry_wait"] == 1
+
+
+def test_emby_wait_excludes_expired_first_attempt_and_both_retry_types(queue_env):
+    env = queue_env
+    task = queued_task(env)
+    claimed = env.queue.claim_next_batch()[0][0]
+    env.clock.now += 299
+    assert env.queue.can_wait_for_emby(claimed)
+    env.clock.now += 1
+    assert not env.queue.can_wait_for_emby(claimed)
+    env.queue.finish_task(task["id"], {"status": "wait_emby"})
+    assert env.queue.claim_next_batch()[0][0]["id"] == task["id"]
+    manual = queued_task(env, name="manual")
+    env.queue.finish_task(manual["id"], NO_SUBTITLE)
+    assert env.queue.retry_task(manual["id"])
+    assert not env.queue.can_wait_for_emby(env.queue.claim_next_batch()[0][0])
+    env.owner._auto_transfer_retry_interval_hours = 0.01
+    auto = queued_task(env, name="auto")
+    env.queue.finish_task(auto["id"], NO_SUBTITLE)
+    env.clock.now = auto["next_run_ts"]
+    assert not env.queue.can_wait_for_emby(env.queue.claim_next_batch()[0][0])
+
+
+def test_due_emby_wait_does_not_wait_for_fresh_episode_or_delay_other_results(queue_env):
+    env = queue_env
+    show = {"media_type": "tv", "media_key": "show", "season": 1}
+    first = queued_task(env, name="ep1", **show)
+    second = queued_task(env, name="ep2", **show)
+    env.clock.now += 3
+    assert len(env.queue.claim_next_batch()[0]) == 2
+    env.queue.finish_tasks({first["id"]: {"status": "wait_emby"}, second["id"]: {"status": "written"}})
+    assert second["status"] == "completed"
+    env.clock.now = first["created_ts"] + 300
+    fresh = queued_task(env, name="ep3", **show)
+    batch, _ = env.queue.claim_next_batch()
+    assert [item["id"] for item in batch] == [first["id"]]
+    assert fresh["status"] == "pending"
 
 
 def test_retry_waits_for_deadline_and_stops_after_three_additional_attempts(queue_env):
@@ -218,6 +391,9 @@ def test_history_cleanup_and_limit_keep_waiting_retries(queue_env):
     lambda payload: payload.update(version=99),
     lambda payload: payload["tasks"][0].update(next_run_ts=float("nan")),
     lambda payload: payload["tasks"][0].update(auto_retry_count=-1),
+    lambda payload: payload["tasks"][0].update(retry_count=-1),
+    lambda payload: payload["tasks"][0].update(emby_waited="false"),
+    lambda payload: payload["tasks"][0].update(auto_retry_exhausted="false"),
     lambda payload: payload["tasks"].append({**payload["tasks"][0], "id": "duplicate-target"}),
 ])
 def test_invalid_persisted_queue_fails_visibly_without_overwriting_storage(queue_env, mutation):

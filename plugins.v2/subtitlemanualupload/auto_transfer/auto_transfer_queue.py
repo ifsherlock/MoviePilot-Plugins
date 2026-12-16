@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import OrderedDict
 import math
 import threading
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .auto_transfer_models import (
@@ -13,6 +14,10 @@ from .auto_transfer_models import (
     is_auto_transfer_task_active,
     public_auto_transfer_task,
 )
+
+
+QUEUE_VERSION = 2
+EMBY_WAIT_SECONDS = 300
 
 
 class AutoTransferPersistenceError(RuntimeError):
@@ -41,7 +46,7 @@ class AutoTransferQueue:
         owner._auto_transfer_persistence_pending = True
         try:
             owner.save_data("auto_transfer_queue", {
-                "version": 1,
+                "version": QUEUE_VERSION,
                 "tasks": list(owner._auto_transfer_tasks.values()),
             })
         except Exception as exc:
@@ -65,7 +70,11 @@ class AutoTransferQueue:
                 payload = owner.get_data("auto_transfer_queue")
                 tasks = OrderedDict()
                 if payload is not None:
-                    if not isinstance(payload, dict) or payload.get("version") != 1 or not isinstance(payload.get("tasks"), list):
+                    if (
+                        not isinstance(payload, dict)
+                        or payload.get("version") not in (1, QUEUE_VERSION)
+                        or not isinstance(payload.get("tasks"), list)
+                    ):
                         raise ValueError("自动入库队列存储格式无效")
                     active_keys = set()
                     for raw in payload["tasks"]:
@@ -77,13 +86,16 @@ class AutoTransferQueue:
                                 raise ValueError("自动入库队列存在重复活动目标")
                             active_keys.add(task["entry_key"])
                         tasks[task["id"]] = task
+                    if payload["version"] == 1:
+                        self._migrate_video_keys(tasks)
                 owner._auto_transfer_tasks = tasks
             for task in owner._auto_transfer_tasks.values():
                 if task["status"] == "retry_wait" and not owner._auto_transfer_retry_enabled:
                     task.update(status="failed", active=False, next_run_ts=0,
                                 message=f"{task.get('result', {}).get('reason', '处理未成功')}；自动重试已关闭")
                 elif task["status"] == "retry_wait" and task["auto_retry_count"] >= owner._auto_transfer_retry_max_attempts:
-                    task.update(status="failed", active=False, next_run_ts=0, message="自动重试次数已用尽")
+                    task.update(status="failed", active=False, next_run_ts=0,
+                                auto_retry_exhausted=True, message="自动重试次数已用尽")
             owner._auto_transfer_stopping = not owner._enabled
             self.trim_locked()
             try:
@@ -94,6 +106,35 @@ class AutoTransferQueue:
                     owner._auto_transfer_persistence_pending = False
                 owner._auto_transfer_stopping = True
                 raise
+
+    def _migrate_video_keys(self, tasks: OrderedDict) -> None:
+        # V1 keys included the parent directory timestamp. Only re-key once so a
+        # replacement at the same path after migration keeps its own identity.
+        active = {}
+        for task in tasks.values():
+            if not task["active"]:
+                if task["status"] != "failed" or not (
+                    task["auto_retry_count"] >= self._owner._auto_transfer_retry_max_attempts
+                    or str(task.get("message", "")).endswith("自动重试次数已用尽")
+                ):
+                    continue
+                task["auto_retry_exhausted"] = True
+            key = self.entry_key(task["entry"])
+            if task["group_key"] == task["entry_key"]:
+                task["group_key"] = key
+            task["entry_key"] = key
+            if not task["active"]:
+                continue
+            previous = active.get(key)
+            if previous:
+                # Two distinct V1 keys can now identify the same video.
+                keep, duplicate = sorted((previous, task), key=lambda item: (
+                    item["auto_retry_count"], item["status"] == "retry_wait", -item["created_ts"],
+                ), reverse=True)
+                duplicate.update(status="skipped", active=False, next_run_ts=0, message="已合并重复入库任务")
+                active[key] = keep
+            else:
+                active[key] = task
 
     def _restore_task(self, raw: Any) -> Dict[str, Any]:
         if not isinstance(raw, dict) or not isinstance(raw.get("entry"), dict):
@@ -109,10 +150,14 @@ class AutoTransferQueue:
             if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
                 raise ValueError(f"自动入库队列任务 {field} 无效")
             task[field] = value
-        count = task.get("auto_retry_count", 0)
-        if type(count) is not int or count < 0:
-            raise ValueError("自动入库队列任务重试次数无效")
-        task["auto_retry_count"] = count
+        for field in ("auto_retry_count", "retry_count"):
+            count = task.get(field, 0)
+            if type(count) is not int or count < 0:
+                raise ValueError("自动入库队列任务重试次数无效")
+        task.setdefault("auto_retry_count", 0)
+        for field in ("emby_waited", "auto_retry_exhausted"):
+            if not isinstance(task.get(field, False), bool):
+                raise ValueError(f"自动入库队列任务 {field} 无效")
         if task["status"] == "in_progress":
             task.update(status="pending", next_run_ts=0, message="等待恢复中断的自动入库任务")
         task["active"] = task["status"] in AUTO_TRANSFER_ACTIVE_STATUSES
@@ -141,31 +186,50 @@ class AutoTransferQueue:
         path = owner._normalize_text(entry.get("path") or entry.get("relative_path"))
         if path:
             normalized_path = path.lower().replace("\\", "/")
-            return owner._hash_text(f"{normalized_path}|{owner._entry_filesystem_signature(entry)}")
+            storage = owner._normalize_text(entry.get("storage")) or "local"
+            size, mtime = entry.get("size"), entry.get("mtime_ns", entry.get("mtime"))
+            trusted = getattr(owner, "_trust_transfer_history_paths", False) and (
+                entry.get("origin") or "transfer_history"
+            ) == "transfer_history"
+            if storage == "local" and not trusted:
+                try:
+                    stat = Path(path).stat()
+                except OSError:
+                    # During recovery an unavailable mount must not strand the rest of the queue.
+                    stat = None
+                if stat is not None:
+                    size, mtime = stat.st_size, stat.st_mtime_ns
+            return owner._hash_text(f"{storage}|{normalized_path}|{size}|{mtime}")
         return owner._normalize_text(entry.get("id") or entry.get("target_label") or entry.get("filename"))
 
     def claim_entries(self, entries: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
+        keyed = [(self.transfer_key(entry), entry) for entry in entries]
+        with self._owner._transfer_auto_lock:
+            claimed = self._claim_locked(keyed, self._time.time())
+        return [entry for _, entry in claimed], len(entries) - len(claimed)
+
+    def _claim_locked(
+        self, keyed: List[Tuple[str, Dict[str, Any]]], now: float,
+    ) -> List[Tuple[str, Dict[str, Any]]]:
         owner = self._owner
-        now = self._time.time()
-        claimed: List[Dict[str, Any]] = []
-        skipped = 0
-        with owner._transfer_auto_lock:
-            owner._transfer_auto_recent = {
-                key: ts
-                for key, ts in (owner._transfer_auto_recent or {}).items()
-                if now - ts < owner._transfer_auto_dedupe_seconds
-            }
-            for entry in entries:
-                key = self.transfer_key(entry)
-                if not key:
-                    claimed.append(entry)
-                    continue
-                if key in owner._transfer_auto_recent:
-                    skipped += 1
+        owner._transfer_auto_recent = {
+            key: ts
+            for key, ts in (owner._transfer_auto_recent or {}).items()
+            if now - ts < owner._transfer_auto_dedupe_seconds
+        }
+        blocked = {
+            task["entry_key"]
+            for task in owner._auto_transfer_tasks.values()
+            if task["status"] in AUTO_TRANSFER_ACTIVE_STATUSES or task.get("auto_retry_exhausted")
+        }
+        claimed = []
+        for key, entry in keyed:
+            if key:
+                if key in blocked or key in owner._transfer_auto_recent:
                     continue
                 owner._transfer_auto_recent[key] = now
-                claimed.append(entry)
-        return claimed, skipped
+            claimed.append((key, entry))
+        return claimed
 
     def entry_key(self, entry: Dict[str, Any]) -> str:
         owner = self._owner
@@ -173,14 +237,14 @@ class AutoTransferQueue:
             f"{entry.get('id')}|{entry.get('target_label')}|{entry.get('filename')}"
         )
 
-    def group_key(self, entry: Dict[str, Any]) -> str:
+    def group_key(self, entry: Dict[str, Any], entry_key: str = "") -> str:
         owner = self._owner
         if owner._normalize_text(entry.get("media_type")) != "tv":
-            return self.entry_key(entry)
+            return entry_key or self.entry_key(entry)
         media_key = owner._normalize_text(entry.get("media_key") or entry.get("tmdb_id") or entry.get("title"))
         season = owner._safe_int(entry.get("season"), 0)
         if not media_key or not season:
-            return self.entry_key(entry)
+            return entry_key or self.entry_key(entry)
         return f"tv|{media_key}|s{season:02d}"
 
     def trim_locked(self) -> None:
@@ -203,42 +267,30 @@ class AutoTransferQueue:
         owner = self._owner
         valid_entries = owner.services.local_media_catalog().filter_existing_local_entries(entries)
         if getattr(owner, "_auto_transfer_stopping", False):
-            return 0, len(valid_entries) + (len(entries or []) - len(valid_entries))
-        claimed, skipped = self.claim_entries(valid_entries)
-        if not claimed:
-            return 0, skipped + (len(entries or []) - len(valid_entries))
-        now = self._time.time()
-        queued = 0
+            return 0, len(entries or [])
+        keyed = [(self.entry_key(entry), entry) for entry in valid_entries]
         with owner._transfer_auto_lock:
             if owner._auto_transfer_stopping:
                 return 0, len(entries or [])
-            active_keys = {
-                owner._normalize_text(task.get("entry_key"))
-                for task in (owner._auto_transfer_tasks or OrderedDict()).values()
-                if task.get("status") in AUTO_TRANSFER_ACTIVE_STATUSES
-            }
-            for entry in claimed:
-                entry_key = self.entry_key(entry)
-                if entry_key in active_keys:
-                    skipped += 1
-                    continue
+            now = self._time.time()
+            claimed = self._claim_locked(keyed, now)
+            if not claimed:
+                return 0, len(entries or [])
+            for entry_key, entry in claimed:
                 task_id = owner._hash_text(f"auto-transfer|{entry_key}|{now}")[:16]
                 owner._auto_transfer_tasks[task_id] = build_auto_transfer_task(
                     task_id=task_id,
                     entry_key=entry_key,
-                    group_key=self.group_key(entry),
+                    group_key=self.group_key(entry, entry_key),
                     entry=entry,
                     now=now,
                     safe_int=owner._safe_int,
                 )
-                active_keys.add(entry_key)
-                queued += 1
             self.trim_locked()
-            if queued:
-                self._persist_locked()
-        if queued and self._ensure_worker:
+            self._persist_locked()
+        if self._ensure_worker:
             self._ensure_worker()
-        return queued, skipped
+        return len(claimed), len(entries or []) - len(claimed)
 
     def update_task(self, task_id: str, **updates: Any) -> None:
         owner = self._owner
@@ -254,6 +306,18 @@ class AutoTransferQueue:
             owner._auto_transfer_tasks.move_to_end(task_id)
             self.trim_locked()
             self._persist_locked()
+
+    @staticmethod
+    def _first_emby_check(task: Dict[str, Any]) -> bool:
+        return (
+            task.get("status") in {"pending", "in_progress"}
+            and not task.get("emby_waited")
+            and task.get("auto_retry_count", 0) == 0
+            and task.get("retry_count", 0) == 0
+        )
+
+    def can_wait_for_emby(self, task: Dict[str, Any]) -> bool:
+        return self._first_emby_check(task) and self._time.time() < task["created_ts"] + EMBY_WAIT_SECONDS
 
     def finish_task(self, task_id: str, result: Dict[str, Any]) -> None:
         self.finish_tasks({task_id: result})
@@ -271,6 +335,15 @@ class AutoTransferQueue:
         if not task:
             return
         status = result.get("status")
+        if status == "wait_emby" and task["status"] == "pending" and task.get("emby_waited"):
+            return
+        if status == "wait_emby" and self._first_emby_check(task):
+            # A batch can finish after the deadline. A past timestamp is due immediately.
+            task.update(status="pending", active=True, emby_waited=True, result=result,
+                        message=result.get("reason") or "等待 Emby 入库", updated_ts=self._time.time(),
+                        next_run_ts=task["created_ts"] + EMBY_WAIT_SECONDS)
+            owner._auto_transfer_tasks.move_to_end(task_id)
+            return
         if status in {"written", "ai_submitted"}:
             status = "completed"
         if status not in {"completed", "skipped", "failed"}:
@@ -279,8 +352,11 @@ class AutoTransferQueue:
         now = self._time.time()
         message = result.get("reason") or {"completed": "处理完成", "skipped": "已跳过", "failed": "处理失败"}[status]
         task.update(status=status, active=False, result=result, message=message, updated_ts=now, next_run_ts=0)
+        exhausted = task["auto_retry_count"] >= owner._auto_transfer_retry_max_attempts
+        if status == "failed" and exhausted:
+            task["auto_retry_exhausted"] = True
         if status == "failed" and result.get("reason_code") in AUTO_TRANSFER_RETRY_REASONS and owner._auto_transfer_retry_enabled:
-            if task.get("auto_retry_count", 0) < owner._auto_transfer_retry_max_attempts:
+            if not exhausted:
                 task.update(status="retry_wait", active=True,
                             next_run_ts=now + owner._auto_transfer_retry_interval_hours * 3600,
                             message=f"{message}；等待自动重试")
@@ -305,6 +381,8 @@ class AutoTransferQueue:
             if any(other.get("entry_key") == entry_key and other.get("status") in AUTO_TRANSFER_ACTIVE_STATUSES
                    for other_id, other in owner._auto_transfer_tasks.items() if other_id != task_id):
                 return False
+            if entry_key != task["entry_key"]:
+                task.pop("auto_retry_exhausted", None)
             if force_low_confidence:
                 entry["_force_timeline_write"] = True
             else:
@@ -314,7 +392,7 @@ class AutoTransferQueue:
                 {
                     "entry": entry,
                     "entry_key": entry_key,
-                    "group_key": entry_key if force_low_confidence else self.group_key(entry),
+                    "group_key": entry_key if force_low_confidence else self.group_key(entry, entry_key),
                     "status": "pending",
                     "active": True,
                     "message": "等待重新处理自动入库字幕",
@@ -369,7 +447,11 @@ class AutoTransferQueue:
             if is_tv_group:
                 newest = max(float(task.get("created_ts") or 0) for task in group)
                 wait_seconds = owner._auto_transfer_queue_debounce_seconds - (self._time.time() - newest)
-                if wait_seconds > 0:
+                resumed = [task for task in group if task.get("emby_waited")]
+                if wait_seconds > 0 and resumed:
+                    # A new episode must not extend another episode's Emby deadline.
+                    group = resumed
+                elif wait_seconds > 0:
                     for task in group:
                         if task["status"] == "pending":
                             task["next_run_ts"] = now + wait_seconds

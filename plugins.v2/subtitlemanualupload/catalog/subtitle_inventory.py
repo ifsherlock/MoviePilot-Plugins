@@ -374,6 +374,9 @@ class SubtitleInventory:
         codec_text = self._normalize_text(codec).lower()
         if codec_text in self._embedded_image_codecs:
             return False
+        return self.is_full_subtitle_track(title, disposition)
+
+    def is_full_subtitle_track(self, title: Any, disposition: Optional[Dict[str, Any]]) -> bool:
         disposition = disposition if isinstance(disposition, dict) else {}
         if disposition.get("forced") or disposition.get("comment"):
             return False

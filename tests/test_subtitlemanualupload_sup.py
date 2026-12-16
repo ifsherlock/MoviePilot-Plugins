@@ -509,7 +509,7 @@ def emby_refresh_test_runtime(monkeypatch, generation, *, http_module_name="app.
     server._host = "http://emby.local:8096/"
     server._apikey = "test-api-key"
     server.is_inactive.return_value = False
-    service_info = types.SimpleNamespace(instance=server)
+    service_info = types.SimpleNamespace(type="emby", instance=server)
     helper = Mock()
     helper.get_services.return_value = {"nas-emby": service_info}
     helper_module_name = "app.helper.mediaserver" if generation == "plugins.v2" else "app.application.mediaserver"
