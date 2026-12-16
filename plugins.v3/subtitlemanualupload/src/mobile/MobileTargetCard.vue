@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import { embeddedSubtitleLabel } from '../utils/targetState'
 import FileLabel from '../components/FileLabel.vue'
 
 const props = defineProps({
@@ -12,6 +13,7 @@ const selected = computed(() => props.detail.selectedTargetIds.includes(props.ta
 const expanded = computed(() => props.detail.detailExpanded(props.target))
 const disabled = computed(() => props.detail.isTargetActionDisabled(props.target))
 const subtitles = computed(() => props.target.subtitles || [])
+const embeddedLabel = computed(() => embeddedSubtitleLabel(props.target))
 const row = computed(() => props.detail.detailRowForTarget(props.target))
 const timelineTask = computed(() => props.detail.timelineTaskForTarget(props.target))
 
@@ -36,6 +38,7 @@ function toggleSelection(value) {
         <span class="mobile-target-copy">
           <strong>{{ detail.compactTargetName(target) }}</strong>
           <small>{{ target.relative_path || target.path || '未提供路径' }}</small>
+          <span v-if="embeddedLabel" class="mobile-target-embedded">{{ embeddedLabel }}</span>
           <i v-if="target.writable === false">不可写入</i>
         </span>
         <VIcon :icon="expanded ? 'mdi-chevron-up' : 'mdi-chevron-down'" />
@@ -44,7 +47,7 @@ function toggleSelection(value) {
 
     <div class="mobile-target-actions">
       <button class="mobile-subtitle-count" type="button" :aria-expanded="expanded" @click="actions.toggleDetailExpanded(target)">
-        {{ subtitles.length ? `字幕 ${subtitles.length}` : '暂无字幕' }}
+        {{ subtitles.length ? `外挂字幕 ${subtitles.length}` : '暂无外挂字幕' }}
       </button>
       <VBtn
         icon="mdi-cloud-search-outline"
@@ -205,6 +208,7 @@ function toggleSelection(value) {
   font-size: 14px;
 }
 
+.mobile-target-embedded,
 .mobile-target-copy small {
   color: var(--smu-text-muted);
   font-size: 11px;

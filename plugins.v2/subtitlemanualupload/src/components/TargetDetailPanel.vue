@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue'
+import { embeddedSubtitleLabel } from '../utils/targetState'
 import AiStatusStrip from './AiStatusStrip.vue'
 import FileLabel from './FileLabel.vue'
 
@@ -251,6 +252,7 @@ defineExpose({
             <div class="episode-copy">
               <div class="episode-title">{{ compactTargetName(target) }}</div>
               <div class="episode-path">{{ target.relative_path }}</div>
+              <div v-if="embeddedSubtitleLabel(target)" class="episode-embedded">{{ embeddedSubtitleLabel(target) }}</div>
             </div>
             <VMenu v-if="target.has_subtitle" location="bottom end">
               <template #activator="{ props: menuProps }">
@@ -607,6 +609,11 @@ defineExpose({
   color: var(--smu-text-muted);
   font-size: 12px;
   word-break: break-all;
+}
+
+.episode-embedded {
+  color: var(--smu-text-muted);
+  font-size: 12px;
 }
 
 .cc-btn {

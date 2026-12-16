@@ -48,6 +48,7 @@ from ..catalog.target_resolver import (
 from ..catalog.manual_strm import ManualStrmCatalog
 from ..timeline.timeline_fixer import TimelineFixResult, check_timeline_fixer_dependencies, fix_subtitle_timeline
 from ..integrations.emby_refresh import EmbyRefreshService
+from ..integrations.emby_tracks import EmbyTrackService
 from ..timeline.timeline_tasks import TimelineTaskStore
 from ..matching.tongwen import convert_subtitle_file_to_simplified
 from ..upload.upload_session import (
@@ -143,6 +144,10 @@ def subtitle_writer(owner) -> SubtitleWriter:
         ),
         timeline_cache_dir=lambda: owner.get_data_path() / "timeline_cache",
     )
+
+
+def emby_tracks(owner) -> EmbyTrackService:
+    return EmbyTrackService(logger, owner.services.subtitle_inventory())
 
 
 def emby_refresh_service() -> EmbyRefreshService:

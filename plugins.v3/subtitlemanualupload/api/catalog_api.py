@@ -91,6 +91,7 @@ class CatalogApi:
             year=year,
             season=season,
         )
+        services.emby_tracks().populate(result["targets"])
         logger.info(
             "[SubtitleManualUpload] 本地目标读取完成 media=%s year=%s type=%s season=%s targets=%s all_targets=%s",
             title or tmdb_id or douban_id,

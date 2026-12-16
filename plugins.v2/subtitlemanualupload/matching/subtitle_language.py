@@ -341,7 +341,7 @@ def target_has_chinese_subtitle(
         bool((item or {}).get("is_chinese"))
         or is_chinese_language_suffix_func((item or {}).get("language_suffix") or (item or {}).get("language"))
         for item in embedded_subtitles
-        if isinstance(item, dict)
+        if isinstance(item, dict) and item.get("usable", True)
     )
 
 
@@ -349,7 +349,7 @@ def auto_target_has_chinese_subtitle(
     entry: Dict[str, Any],
     target: Dict[str, Any],
     *,
-    subtitle_inventory: Any,
+    subtitle_inventory: Any = None,
     is_chinese_language_suffix_func: Callable[[Any], bool] = is_chinese_language_suffix,
     language_priority: Optional[List[str]] = None,
     strict: bool = False,
@@ -363,6 +363,8 @@ def auto_target_has_chinese_subtitle(
 
     if satisfied():
         return True
+    if subtitle_inventory is None or target.get("embedded_status") == "ready":
+        return False
     embedded_subtitles = subtitle_inventory.embedded_subtitle_tracks_for_target(entry)
     if embedded_subtitles:
         target["has_embedded_subtitle"] = True
@@ -557,6 +559,7 @@ def target_has_preferred_subtitle(target: Dict[str, Any], language_priority: Opt
     subtitles = [*(target.get("subtitles") or []), *(target.get("embedded_subtitles") or [])]
     return any(
         isinstance(item, dict)
+        and item.get("usable", True)
         and language_matches_preferences(item.get("language_suffix") or item.get("language"), language_priority)
         for item in subtitles
     )

@@ -32,7 +32,7 @@ function chooseMediaType(value) {
 </script>
 
 <template>
-  <section class="mobile-home">
+  <section class="mobile-home" aria-label="海拉鲁字幕大师首页">
     <section class="mobile-overview" aria-label="运行概览">
       <div class="mobile-overview-head">
         <div>

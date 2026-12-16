@@ -12,7 +12,7 @@ const bulkActionsOpen = ref(false)
 </script>
 
 <template>
-  <section class="mobile-detail">
+  <section class="mobile-detail" aria-label="海拉鲁字幕大师视频详情">
     <header class="mobile-detail-header">
       <VBtn
         icon="mdi-arrow-left"
