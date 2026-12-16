@@ -188,6 +188,21 @@ def _opensubtitles_metadata_conflicts(attrs: Dict[str, Any], targets: List[Dict[
     return bool(_metadata_conflict_reason(attrs, targets))
 
 
+_EXTRA = re.compile(
+    r"(?<![a-z0-9])(?:mini[ ._-]*movie|short[ ._-]*film|shorts|featurette|extras?|specials?)"
+    r"(?![a-z0-9]|[ ._-]+(?:edition|cut)\b)|番外|短片|特典|花絮", re.I,
+)
+_RELEASE_MARKER = re.compile(
+    r"(?<!\d)(?:19|20)\d{2}(?!\d)|s\d{1,2}[ ._-]*e\d{1,3}|\b\d{1,2}x\d{1,3}\b|第\s*\d+\s*[季集话話]", re.I,
+)
+
+
+def _has_release_title(label: str) -> bool:
+    # Bare dates and episode numbers carry timing information but no title to compare.
+    prefix = _normalize_title_for_match(_RELEASE_MARKER.split(label, maxsplit=1)[0])
+    return bool(prefix and not _is_generic_language_alias(prefix) and re.search(r"[^\W\d_]", prefix))
+
+
 def automatic_identity_conflict(
     result: Dict[str, Any], targets: List[Dict[str, Any]], *, member_name: str = "",
 ) -> str:
@@ -198,31 +213,21 @@ def automatic_identity_conflict(
     if conflict:
         return conflict
     movie = any(str(target.get("media_type") or "").lower() in {"movie", "电影"} for target in targets)
+    if movie and (_safe_int(result.get("season")) or _safe_int(result.get("episode"))
+                  or str(result.get("media_type") or "").lower() in {"tv", "episode", "series"}):
+        return "电影目标与剧集字幕冲突"
     aliases = _title_aliases({}, targets)
-    title = str(result.get("title") or "")
-    labels = [title, member_name] if member_name else [title]
-    extra = r"(?i)\b(?:mini[ ._-]*movie|short[ ._-]*film|shorts|featurette|extras?|specials?)\b|番外|短片|特典|花絮"
-    target_extra = any(re.search(extra, alias) for alias in aliases)
-    for label in labels:
-        hint = _episode_from_text(label)
-        has_season = bool(re.search(r"(?i)(?<![a-z0-9])s\d{1,2}(?![a-z0-9])|第\s*\d+\s*季", label))
-        if movie and (hint or has_season or _safe_int(result.get("season")) or _safe_int(result.get("episode"))
-                      or str(result.get("media_type") or "").lower() in {"tv", "episode", "series"}):
-            return "电影目标与剧集字幕冲突"
-        if movie and not target_extra and re.search(extra, label):
-            return "正片目标与番外或短片字幕冲突"
+    target_extra = any(_EXTRA.search(alias) for alias in aliases)
+    target_year = _target_year_from_targets(targets) if movie else 0
+    for label, is_member in ((str(result.get("title") or ""), False), (member_name, True)):
         if not label:
             continue
-        years = _extract_years(label)
-        target_year = _target_year_from_targets(targets)
-        if movie and target_year and years and target_year not in years:
-            return "年份冲突"
-        # A dated release or episode filename is positive identity evidence.
-        metadata_title = str(result.get("movie_name") or "")
-        known_series = not movie and label == title and any(_strong_title_matches(alias, metadata_title) for alias in aliases)
-        if aliases and (years or hint) and not known_series and not any(_strong_title_matches(alias, label) for alias in aliases):
-            return "包内文件片名不匹配" if label == member_name else "候选片名不匹配"
-        if hint and not movie:
+        hint = _episode_from_text(label)
+        if movie and (hint or re.search(r"(?i)(?<![a-z0-9])s\d{1,2}(?![a-z0-9])|第\s*\d+\s*季", label)):
+            return "电影目标与剧集字幕冲突"
+        if movie and not target_extra and _EXTRA.search(label):
+            return "正片目标与番外或短片字幕冲突"
+        if hint:
             season, episode = hint
             if not any(
                 (not _safe_int(target.get("episode")) or _safe_int(target.get("episode")) == episode)
@@ -230,6 +235,14 @@ def automatic_identity_conflict(
                 for target in targets
             ):
                 return "季集不匹配"
+        years = _extract_years(label)
+        if target_year and years and target_year not in years:
+            return "年份冲突"
+        if not aliases or not (years or hint) or not _has_release_title(label):
+            continue
+        metadata_title = str(result.get("movie_name") or "") if not movie and not is_member else ""
+        if not any(_strong_title_matches(alias, label) or _strong_title_matches(alias, metadata_title) for alias in aliases):
+            return "包内文件片名不匹配" if is_member else "候选片名不匹配"
     return ""
 
 

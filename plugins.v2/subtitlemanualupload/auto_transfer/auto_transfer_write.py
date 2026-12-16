@@ -5,7 +5,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..config.config_schema import normalize_auto_multi_subtitle_mode
-from ..matching.subtitle_language import auto_subtitle_sort_key, is_chinese_language_suffix, language_matches_preferences, required_auto_languages
+from .auto_transfer_candidates import fallback_languages
+from ..matching.subtitle_language import (
+    LEGACY_BILINGUAL_BUCKETS, auto_language_bucket, auto_subtitle_sort_key, is_chinese_language_suffix,
+    language_matches_preferences, required_auto_languages,
+)
 from ..matching.subtitle_formats import is_bitmap_subtitle
 from ..online_subtitles.matcher import automatic_identity_conflict
 from ..catalog.target_resolver import (
@@ -48,14 +52,16 @@ class AutoTransferWriteStrategy:
     ) -> List[Dict[str, Any]]:
         owner = self._owner
         items: List[Dict[str, Any]] = []
+        comparing = bool(fallback_languages(owner))
         for prepared in prepared_uploads:
-            try:
+            language_profile = prepared.get("_detected_profile")
+            if language_profile is None:
                 raw_bytes = Path(prepared["stored_path"]).read_bytes()
-            except Exception:
-                raw_bytes = b""
-            language_profile = self._collaborators.detect_language_profile(prepared.get("source_name", ""), raw_bytes)
+                language_profile = self._collaborators.detect_language_profile(prepared.get("source_name", ""), raw_bytes)
+                if comparing:
+                    prepared["_detected_profile"] = language_profile
             output_suffix = language_profile["suffix"]
-            if getattr(owner, "_traditional_to_simplified", False) and not is_bitmap_subtitle(prepared["stored_path"], raw_bytes):
+            if getattr(owner, "_traditional_to_simplified", False) and not is_bitmap_subtitle(prepared["stored_path"]):
                 output_suffix = "&".join(dict.fromkeys("chi" if part == "cht" else part for part in output_suffix.split("&")))
             items.append(
                 {
@@ -92,6 +98,7 @@ class AutoTransferWriteStrategy:
             allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
         )
         target_lookup = {item.get("id"): item for item in targets if item.get("id")}
+        fallback = fallback_languages(owner)
         grouped: Dict[str, List[Dict[str, Any]]] = {}
         for item in items:
             target_id = owner._normalize_text(item.get("target_id"))
@@ -110,6 +117,8 @@ class AutoTransferWriteStrategy:
                     item for item in group if language_matches_preferences(item.get("language_suffix"), priority)
                 ]
             sorted_group = sorted(group, key=self.subtitle_preference_sort_key)
+            if fallback and mode == "best":
+                sorted_group.sort(key=lambda item: auto_language_bucket(item["language_suffix"]) not in LEGACY_BILINGUAL_BUCKETS)
             if mode == "chinese_all":
                 # Use traditional text only as a fallback when both scripts produce the same language.
                 sorted_group = sorted(
@@ -148,9 +157,11 @@ class AutoTransferWriteStrategy:
         prepared_uploads: List[Dict[str, Any]],
         session_dir: Path,
         selected_result: Optional[Dict[str, Any]] = None,
+        search_targets: Optional[List[Dict[str, Any]]] = None,
+        prefer_only: bool = False,
     ) -> Dict[str, Any]:
         owner = self._owner
-        targets = [self._collaborators.target_from_entry(entry) for entry in target_entries]
+        targets = search_targets or [self._collaborators.target_from_entry(entry) for entry in target_entries]
         target_entry_map = {owner._normalize_text(entry.get("id")): entry for entry in target_entries}
         safe_uploads: List[Dict[str, Any]] = []
         identity_rejections: List[str] = []
@@ -184,7 +195,17 @@ class AutoTransferWriteStrategy:
                 "prepared_count": len(prepared_uploads),
             }
 
-        direct_selected = bool(getattr(owner, "_auto_subtitle_language_strict", False) or getattr(owner, "_auto_subtitle_language_fallback", False))
+        fallback = fallback_languages(owner)
+        if prefer_only and fallback:
+            mode = normalize_auto_multi_subtitle_mode(getattr(owner, "_auto_multi_subtitle_mode", "best"))
+            needed = fallback[:1] if mode == "best" else fallback
+            found = {(item["target_id"], auto_language_bucket(item["language_suffix"])) for item in chosen_items}
+            if mode == "chinese_all":
+                needed = [lang for lang in needed if lang in LEGACY_BILINGUAL_BUCKETS or is_chinese_language_suffix(lang)]
+            if mode == "all" or any((tid, lang) not in found for tid in target_entry_map for lang in needed):
+                return {"status": "pending"}
+
+        direct_selected = bool(getattr(owner, "_auto_subtitle_language_strict", False) or fallback)
         direct_items = []
         foreign_items = []
         for item in chosen_items:
@@ -199,6 +220,11 @@ class AutoTransferWriteStrategy:
         operations: List[Dict[str, Any]] = []
         if direct_items:
             operations = owner._subtitle_writer().build_write_operations(direct_items, upload_map, target_entry_map)
+            if fallback:
+                # Searching for a preferred pair must not replace an existing single-language file.
+                operations = [op for op in operations if not op["destination_path"].exists()]
+                if not operations:
+                    return {"status": "skipped", "reason_code": "already_exists", "reason": "已保留现有字幕"}
             written, _, simplified_count = self._collaborators.write_operations_to_disk(
                 session_dir=session_dir,
                 operations=operations,
@@ -227,6 +253,10 @@ class AutoTransferWriteStrategy:
                 overwrite_policy="new_variant",
             )
 
+        # A single package already has an authoritative source, including bitmap-only writes.
+        sources = [op["upload_info"] for op in operations] if fallback else []
+        titles = dict.fromkeys(item["online_title"] for item in sources if item.get("online_title"))
+        providers = dict.fromkeys(item["online_source"] for item in sources if item.get("online_source"))
         written_by_target: Dict[str, Dict[str, Any]] = {}
         for operation, written_item in zip(operations, written):
             target_id = owner._normalize_text(operation["target_entry"].get("id"))
@@ -276,8 +306,8 @@ class AutoTransferWriteStrategy:
             "status": status,
             "reason_code": reason_code,
             "reason": reason,
-            "result": (selected_result or {}).get("title"),
-            "provider": (selected_result or {}).get("provider"),
+            "result": "、".join(titles) or (selected_result or {}).get("title"),
+            "provider": "、".join(providers) or (selected_result or {}).get("provider"),
             "written": written,
             "written_by_target": written_by_target,
             "ai_by_target": ai_by_target,

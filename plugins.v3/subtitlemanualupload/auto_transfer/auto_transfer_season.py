@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .auto_transfer_candidates import candidate_failure_result, iter_prepared_candidates
+from .auto_transfer_candidates import candidate_failure_result, fallback_languages, iter_prepared_candidates
 
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -76,7 +76,7 @@ class AutoTransferSeasonCache:
             shutil.copyfile(source_path, target_path)
             manifest_items.append(
                 {
-                    **item,
+                    **{key: value for key, value in item.items() if key != "_detected_profile"},
                     "stored_path": str(target_path),
                 }
             )
@@ -209,20 +209,35 @@ class AutoTransferSeasonCache:
         session_id = owner._hash_text(f"auto-season|{datetime.now().isoformat()}|{entries[0].get('id')}")[:16]
         session_dir = owner.services.upload_session().get_session_root() / session_id
         session_dir.mkdir(parents=True, exist_ok=True)
-        collect = bool(getattr(owner, "_auto_subtitle_language_fallback", False))
+        collect = bool(fallback_languages(owner))
         try:
-            for selected, prepared_uploads in iter_prepared_candidates(
+            for selected, prepared_uploads, prefer_only in iter_prepared_candidates(
                 service, candidates[:5 if collect else 3], session_dir,
                 collaborators=self._collaborators, targets=targets, collect=collect, failures=failures,
             ):
-                self._collaborators.store_cache(entries, prepared_uploads, selected)
-                write_result = self._collaborators.write_prepared_uploads_for_entries(
-                    target_entries=entries,
-                    prepared_uploads=prepared_uploads,
-                    session_dir=session_dir,
-                    selected_result=selected,
-                )
+                try:
+                    write_result = self._collaborators.write_prepared_uploads_for_entries(
+                        target_entries=entries,
+                        prepared_uploads=prepared_uploads,
+                        session_dir=session_dir,
+                        selected_result=selected,
+                        search_targets=targets,
+                        prefer_only=prefer_only,
+                    )
+                except Exception as exc:
+                    failures.append({
+                        "provider": selected.get("provider"), "result": selected.get("title"),
+                        "stage": "write_failed", "reason": f"字幕写入失败: {exc}",
+                    })
+                    continue
+                if write_result.get("status") == "pending":
+                    continue
+                if write_result.get("reason_code") == "already_exists":
+                    return write_result
                 if write_result.get("status") == "written":
+                    self._collaborators.store_cache(entries, prepared_uploads, {
+                        "title": write_result.get("result"), "provider": write_result.get("provider"),
+                    })
                     write_result["candidate_count"] = len(candidates)
                     write_result["search_results"] = len(search_result.get("results") or [])
                     write_result["season_package"] = True

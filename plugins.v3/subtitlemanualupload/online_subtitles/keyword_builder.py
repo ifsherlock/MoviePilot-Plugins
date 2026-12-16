@@ -429,6 +429,11 @@ def _strong_title_matches(needle: str, haystack: str) -> bool:
         return False
     if _is_cjk_text(clean_needle):
         return len(clean_needle) >= 2 and clean_needle in clean_haystack
+    if re.fullmatch(r"[a-z0-9] [a-z0-9]+", clean_needle):
+        # Hyphenated releases are also published without a separator (X-Men / XMen).
+        compact = clean_needle.replace(" ", "")
+        if re.search(rf"(?<![a-z0-9]){re.escape(compact)}(?![a-z0-9])", clean_haystack):
+            return True
     parts = [
         part for part in clean_needle.split()
         if not re.fullmatch(r"(?:19\d{2}|20\d{2}|s\d{1,2}e\d{1,3}|s\d{1,2})", part)

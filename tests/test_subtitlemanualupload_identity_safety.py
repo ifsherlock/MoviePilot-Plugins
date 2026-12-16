@@ -186,3 +186,77 @@ def test_empty_candidate_keeps_earlier_timeout_even_with_same_title(workflow, tm
     assert result["reason_code"] == "download_failed"
     assert [item["stage"] for item in result["attempts"]] == ["download_failed", "no_subtitle"]
     assert "下载超时" in result["reason"]
+
+
+@pytest.mark.parametrize("member", ["S01E01.chi&eng.srt", "第1集.chi&eng.srt", "01.chi&eng.srt"])
+def test_episode_without_series_title_is_not_a_conflict(workflow, tmp_path, member):
+    serve_zip(workflow, subtitle_pack([member]))
+    result = workflow.processor.process_entry(entry_for(tmp_path))
+    assert result["status"] == "written", result
+    assert (tmp_path / "Show.S01E01.chi&eng.srt").is_file()
+
+
+@pytest.mark.parametrize("member", ["2000", "X.Men.2000.Special.Edition", "XMen.2000"])
+def test_movie_release_name_variations(workflow, tmp_path, member):
+    serve_zip(workflow, subtitle_pack([member + ".chi&eng.srt"]), ("X-Men 2000 中英双语",))
+    result = workflow.processor.process_entry(movie_entry(tmp_path, "X-Men", 2000))
+    assert result["status"] == "written", result
+
+
+@pytest.mark.parametrize("member", ["S01E02", "S02E01", "Other.Series.S01E01"])
+def test_short_release_check_keeps_episode_and_title_guards(workflow, tmp_path, member):
+    serve_zip(workflow, subtitle_pack([member + ".chi&eng.srt"]))
+    result = workflow.processor.process_entry(entry_for(tmp_path))
+    assert result["reason_code"] == "identity_mismatch"
+    assert not list(tmp_path.glob("*.srt"))
+
+
+def test_member_check_reuses_search_alias(workflow, tmp_path):
+    entry = movie_entry(tmp_path, "X战警", 2000)
+    target = {**entry, "tmdb_aliases": ["X-Men"]}
+    serve_zip(workflow, subtitle_pack(["X.Men.2000.chi&eng.srt"]), ("X战警 2000 中英双语",))
+    assert workflow.processor.search_write_subtitle(entry, target)["status"] == "written"
+
+
+@pytest.mark.parametrize("priority", [["chi&eng"], ["chi&eng", "chi"], ["chi"]])
+def test_no_extra_packages_after_first_choice(workflow, tmp_path, priority):
+    workflow.owner._auto_subtitle_language_priority = priority
+    workflow.owner._auto_subtitle_language_fallback = True
+    serve_zip(workflow, subtitle_pack([f"Show.S01E01.{priority[0]}.srt"]), ("Show 双语",) * 5)
+    result = workflow.processor.process_entry(entry_for(tmp_path))
+    assert result["status"] == "written", result
+    assert workflow.online.download.call_count == 1
+
+
+def test_pair_outranks_single_and_reports_actual_package(workflow, tmp_path):
+    workflow.owner._auto_subtitle_language_priority = ["chi", "chi&eng"]
+    workflow.owner._auto_subtitle_language_fallback = True
+    split_packages(workflow)
+    workflow.online.search.return_value["results"][1]["title"] = "Show 双语 B"
+    result = workflow.processor.process_entry(entry_for(tmp_path))
+    assert result["result"] == "Show 双语 B"
+    assert {path.name for path in tmp_path.glob("*.ass")} == {"Show.S01E01.chi&eng.ass"}
+
+
+@pytest.mark.parametrize("pair", [False, True])
+def test_fallback_keeps_existing_single_file(workflow, tmp_path, pair):
+    workflow.owner._auto_subtitle_language_priority = ["chi&eng", "chi"]
+    workflow.owner._auto_subtitle_language_fallback = True
+    workflow.owner._auto_multi_subtitle_mode = "chinese_all"
+    entry = entry_for(tmp_path)
+    original = tmp_path / "Show.S01E01.chi.ass"
+    original.write_bytes(b"keep me")
+    split_packages(workflow, include_pair=pair)
+    result = workflow.processor.process_entry(entry)
+    assert result["status"] == ("written" if pair else "skipped")
+    assert original.read_bytes() == b"keep me"
+    assert not list(tmp_path.glob("*.mp-timeline-bk"))
+    assert (tmp_path / "Show.S01E01.chi&eng.ass").exists() == pair
+
+
+def test_bad_season_does_not_replace_cache(workflow, tmp_path):
+    entries = [entry_for(tmp_path, 1), entry_for(tmp_path, 2)]
+    serve_zip(workflow, subtitle_pack(["Another.S01E01.chi&eng.srt"]))
+    result = workflow.season.search_write_package(entries)
+    assert result["reason_code"] == "identity_mismatch"
+    assert workflow.season.load_cache(entries[0]) is None

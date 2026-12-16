@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from ..matching.subtitle_language import auto_rank_candidates, required_auto_languages
 from ..online.online_subtitle import build_search_keywords
 from .auto_transfer_models import AUTO_TRANSFER_RETRY_REASONS
-from .auto_transfer_candidates import candidate_failure_result, iter_prepared_candidates
+from .auto_transfer_candidates import candidate_failure_result, fallback_languages, iter_prepared_candidates
 
 
 @dataclass(frozen=True)
@@ -113,10 +113,10 @@ class AutoTransferProcessor:
         session_dir = owner.services.upload_session().get_session_root() / session_id
         session_dir.mkdir(parents=True, exist_ok=True)
         try:
-            for selected, prepared_uploads in iter_prepared_candidates(
+            for selected, prepared_uploads, prefer_only in iter_prepared_candidates(
                 service, candidates[:5], session_dir,
                 collaborators=self._collaborators, targets=[target],
-                collect=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
+                collect=bool(fallback_languages(owner)),
                 failures=failures,
             ):
                 try:
@@ -125,6 +125,8 @@ class AutoTransferProcessor:
                         prepared_uploads=prepared_uploads,
                         session_dir=session_dir,
                         selected_result=selected,
+                        search_targets=[target],
+                        prefer_only=prefer_only,
                     )
                 except Exception as exc:
                     failures.append({
@@ -132,7 +134,9 @@ class AutoTransferProcessor:
                         "stage": "write_failed", "reason": f"字幕写入失败: {exc}",
                     })
                     continue
-                if write_result.get("status") == "skipped" and write_result.get("reason_code") == "ai_skipped":
+                if write_result.get("status") == "pending":
+                    continue
+                if write_result.get("status") == "skipped" and write_result.get("reason_code") in {"ai_skipped", "already_exists"}:
                     return {**write_result, "target": target.get("label")}
                 if write_result.get("status") == "written":
                     ai_count = owner._safe_int(write_result.get("ai_count"), 0)
@@ -153,7 +157,7 @@ class AutoTransferProcessor:
                         return {
                             "status": ai_result["status"],
                             "target": target.get("label"),
-                            "result": selected.get("title"),
+                            "result": write_result.get("result") or selected.get("title"),
                             "fixed_subtitles": write_result.get("fixed_subtitles") or [],
                             "candidate_count": len(candidates),
                             "search_results": len(search_result.get("results") or []),
@@ -162,7 +166,7 @@ class AutoTransferProcessor:
                     return {
                         "status": "written",
                         "target": target.get("label"),
-                        "result": selected.get("title"),
+                        "result": write_result.get("result") or selected.get("title"),
                         "written": write_result.get("written") or [],
                         "written_by_target": write_result.get("written_by_target") or {},
                         "ai_by_target": write_result.get("ai_by_target") or {},

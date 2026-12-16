@@ -3,7 +3,17 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Tuple
 
+from ..matching.subtitle_language import LEGACY_BILINGUAL_BUCKETS, normalize_auto_language_priority
 from ..online_subtitles.matcher import automatic_identity_conflict
+
+
+def fallback_languages(owner: Any) -> List[str]:
+    if not getattr(owner, "_auto_subtitle_language_fallback", False):
+        return []
+    priority = normalize_auto_language_priority(getattr(owner, "_auto_subtitle_language_priority", None))
+    pairs = [lang for lang in priority if lang in LEGACY_BILINGUAL_BUCKETS]
+    singles = [lang for lang in priority if lang not in LEGACY_BILINGUAL_BUCKETS]
+    return pairs + singles if pairs and singles else []
 
 
 def iter_prepared_candidates(
@@ -15,11 +25,11 @@ def iter_prepared_candidates(
     targets: List[Dict[str, Any]],
     collect: bool,
     failures: List[Dict[str, Any]],
-) -> Iterator[Tuple[Dict[str, Any], List[Dict[str, Any]]]]:
+) -> Iterator[Tuple[Dict[str, Any], List[Dict[str, Any]], bool]]:
     """Keep candidate errors visible and optionally compare packages before writing."""
     collected: List[Dict[str, Any]] = []
-    first_result: Dict[str, Any] = {}
-    for selected in candidates:
+    last_result: Dict[str, Any] = {}
+    for index, selected in enumerate(candidates):
         failure_start = len(failures)
         context = {"provider": selected.get("provider"), "result": selected.get("title")}
         conflict = automatic_identity_conflict(selected, targets)
@@ -47,7 +57,12 @@ def iter_prepared_candidates(
             for item in extracted:
                 item["online_source"] = downloaded.get("provider") or selected.get("provider")
                 item["online_title"] = result.get("title", "")
-                item["online_result"] = result
+                item["online_result"] = {
+                    key: result[key] for key in (
+                        "title", "movie_name", "media_type", "season", "episode", "tmdb_id", "imdb_id",
+                        "douban_id", "identity_status", "reject_reason",
+                    ) if result.get(key)
+                }
                 item["translation_source"] = result.get("translation_source", "unknown")
                 if not item.get("archive_name") and source_name != item.get("source_name"):
                     item["archive_name"] = source_name
@@ -57,13 +72,15 @@ def iter_prepared_candidates(
                 failures.append({**context, "stage": "no_subtitle", "reason": "下载包未解析到字幕文件"})
             continue
         if not collect:
-            yield selected, prepared
+            yield selected, prepared, False
             continue
-        if not first_result:
-            first_result = selected
+        last_result = selected
         collected.extend(prepared)
+        if index + 1 < len(candidates):
+            # Check actual tracks before downloading another package. Defer singles until the last pass.
+            yield selected, collected, True
     if collected:
-        yield first_result, collected
+        yield last_result, collected, False
 
 
 def candidate_failure_result(failures: List[Dict[str, Any]], default_reason: str) -> Dict[str, Any]:

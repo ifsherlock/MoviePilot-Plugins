@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from ..online_subtitles.catalog import AVAILABLE_ONLINE_PROVIDER_IDS
@@ -475,12 +476,16 @@ class AutoTransferService:
         prepared_uploads: List[Dict[str, Any]],
         session_dir: Any,
         selected_result: Optional[Dict[str, Any]] = None,
+        search_targets: Optional[List[Dict[str, Any]]] = None,
+        prefer_only: bool = False,
     ) -> Dict[str, Any]:
         return self._write_strategy.write_prepared_uploads_for_entries(
             target_entries=target_entries,
             prepared_uploads=prepared_uploads,
             session_dir=session_dir,
             selected_result=selected_result,
+            search_targets=search_targets,
+            prefer_only=prefer_only,
         )
 
 
@@ -553,7 +558,6 @@ class AutoTransferService:
         self._queue.finish_tasks(task_results)
 
     def process_transfer_auto_subtitles(self, entries: List[Dict[str, Any]]) -> None:
-        owner = self._owner
         for entry in entries:
             try:
                 result = self.auto_process_transfer_entry(entry)
