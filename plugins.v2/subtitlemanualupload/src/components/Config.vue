@@ -38,6 +38,7 @@ const localConfig = ref({
   auto_multi_subtitle_mode: 'best',
   auto_subtitle_language_priority: ['chi&eng', 'chi&jp', 'chi&kr', 'other_bilingual', 'chi', 'cht', 'eng'],
   auto_subtitle_language_strict: false,
+  auto_subtitle_language_fallback: false,
   auto_subtitle_format_priority: ['.ass', '.srt', '.ssa', '.vtt'],
   auto_ass_to_srt_for_ai: true,
   timeline_max_offset_seconds: 120,
@@ -248,6 +249,7 @@ function normalizeConfig(input) {
       : 'best',
     auto_subtitle_language_priority: normalizeLanguages(input?.auto_subtitle_language_priority),
     auto_subtitle_language_strict: Boolean(input?.auto_subtitle_language_strict),
+    auto_subtitle_language_fallback: Boolean(input?.auto_subtitle_language_fallback),
     auto_subtitle_format_priority: normalizeList(
       input?.auto_subtitle_format_priority,
       autoFormatItems.map(item => item.value),
@@ -465,7 +467,7 @@ onMounted(() => {
               v-model="localConfig.auto_multi_subtitle_mode"
               :items="autoMultiSubtitleModes"
               label="自动多字幕处理"
-              :hint="localConfig.auto_multi_subtitle_mode === 'chinese_all' ? '每种中文/双语语言保留一种优选格式；繁转简后合并重复版本；同包有匹配双语时可同时保留所选简中。' : ''"
+              :hint="localConfig.auto_multi_subtitle_mode === 'chinese_all' ? '每种中文/双语语言保留一种优选格式；繁转简后合并重复版本；开启单语保底后还可跨包补齐所选语言。' : ''"
               :persistent-hint="localConfig.auto_multi_subtitle_mode === 'chinese_all'"
               variant="outlined"
               density="comfortable"
@@ -527,7 +529,14 @@ onMounted(() => {
               v-model="localConfig.auto_subtitle_language_strict"
               label="仅接受所选语言"
               color="info"
-              hint="未选择双语时，开启此项才限制为所选语言；无匹配不回退或提交 AI 翻译。双语要求始终生效。"
+              hint="未选择双语时，开启此项才限制为所选语言；无匹配不回退或提交 AI 翻译。双语默认必需，单语保底须单独开启。"
+              persistent-hint
+            />
+            <VSwitch
+              v-model="localConfig.auto_subtitle_language_fallback"
+              label="允许所选单语保底"
+              color="info"
+              hint="默认关闭。须同时勾选双语和单语；开启后按所选顺序比较候选包，双语缺失时允许所选单语保底，严格模式也适用。"
               persistent-hint
             />
             <MultiSelect

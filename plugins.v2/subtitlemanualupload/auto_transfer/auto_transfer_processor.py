@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from ..matching.subtitle_language import auto_rank_candidates, required_auto_languages
 from ..online.online_subtitle import build_search_keywords
 from .auto_transfer_models import AUTO_TRANSFER_RETRY_REASONS
+from .auto_transfer_candidates import candidate_failure_result, fallback_languages, iter_prepared_candidates
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,7 @@ class AutoTransferProcessor:
         required = required_auto_languages(
             getattr(owner, "_auto_subtitle_language_priority", None),
             strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
+            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
         )
         target = target or self._collaborators.target_from_entry(entry)
         providers = self._collaborators.search_providers()
@@ -90,6 +92,7 @@ class AutoTransferProcessor:
             candidates,
             getattr(owner, "_auto_subtitle_language_priority", None),
             strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
+            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
         )
         if not candidates:
             errors = [str(item.get("message")) for item in search_result.get("messages", [])
@@ -105,68 +108,35 @@ class AutoTransferProcessor:
                 "search_results": len(search_result.get("results") or []),
             }
 
-        last_reason = ""
-        last_reason_code = "no_subtitle"
-        for selected in candidates[:5]:
-            session_id = owner._hash_text(f"auto|{datetime.now().isoformat()}|{entry.get('id')}")[:16]
-            session_dir = owner.services.upload_session().get_session_root() / session_id
-            session_dir.mkdir(parents=True, exist_ok=True)
-            failure_stage = "download_failed"
-            try:
-                downloads = service.download([selected])
-                failure_stage = "no_subtitle"
-                prepared_uploads: List[Dict[str, Any]] = []
-                for downloaded in downloads:
-                    result = downloaded.get("result") or {}
-                    source_name = self._collaborators.online_download_name(
-                        downloaded.get("source_name", ""),
-                        downloaded.get("content") or b"",
-                        result,
+        failures: List[Dict[str, Any]] = []
+        session_id = owner._hash_text(f"auto|{datetime.now().isoformat()}|{entry.get('id')}")[:16]
+        session_dir = owner.services.upload_session().get_session_root() / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            for selected, prepared_uploads, prefer_only in iter_prepared_candidates(
+                service, candidates[:5], session_dir,
+                collaborators=self._collaborators, targets=[target],
+                collect=bool(fallback_languages(owner)),
+                failures=failures,
+            ):
+                try:
+                    write_result = self._collaborators.write_prepared_uploads_for_entries(
+                        target_entries=[entry],
+                        prepared_uploads=prepared_uploads,
+                        session_dir=session_dir,
+                        selected_result=selected,
+                        search_targets=[target],
+                        prefer_only=prefer_only,
                     )
-                    try:
-                        extracted = self._collaborators.extract_subtitle_files(
-                            source_name,
-                            downloaded.get("content") or b"",
-                            session_dir,
-                        )
-                    except ValueError as exc:
-                        last_reason = f"下载包解析失败: {owner._normalize_text(exc)}"
-                        last_reason_code = "no_subtitle"
-                        self._logger.warning(
-                            "[SubtitleManualUpload] 自动字幕候选解析失败 target=%s provider=%s result=%s error=%s",
-                            target.get("label"),
-                            selected.get("provider"),
-                            selected.get("title"),
-                            exc,
-                        )
-                        continue
-                    if not extracted:
-                        last_reason = "下载包未解析到字幕文件"
-                        last_reason_code = "no_subtitle"
-                        self._logger.info(
-                            "[SubtitleManualUpload] 自动字幕候选无字幕文件，尝试下一结果 target=%s provider=%s result=%s",
-                            target.get("label"),
-                            selected.get("provider"),
-                            selected.get("title"),
-                        )
-                        continue
-                    for item in extracted:
-                        item["online_source"] = downloaded.get("provider")
-                        item["online_title"] = result.get("title", "")
-                        item["translation_source"] = result.get("translation_source", "unknown")
-                        if not item.get("archive_name") and source_name != item.get("source_name"):
-                            item["archive_name"] = source_name
-                    prepared_uploads.extend(extracted)
-                if not prepared_uploads:
+                except Exception as exc:
+                    failures.append({
+                        "provider": selected.get("provider"), "result": selected.get("title"),
+                        "stage": "write_failed", "reason": f"字幕写入失败: {exc}",
+                    })
                     continue
-                failure_stage = "write_failed"
-                write_result = self._collaborators.write_prepared_uploads_for_entries(
-                    target_entries=[entry],
-                    prepared_uploads=prepared_uploads,
-                    session_dir=session_dir,
-                    selected_result=selected,
-                )
-                if write_result.get("status") == "skipped" and write_result.get("reason_code") == "ai_skipped":
+                if write_result.get("status") == "pending":
+                    continue
+                if write_result.get("status") == "skipped" and write_result.get("reason_code") in {"ai_skipped", "already_exists"}:
                     return {**write_result, "target": target.get("label")}
                 if write_result.get("status") == "written":
                     ai_count = owner._safe_int(write_result.get("ai_count"), 0)
@@ -187,7 +157,7 @@ class AutoTransferProcessor:
                         return {
                             "status": ai_result["status"],
                             "target": target.get("label"),
-                            "result": selected.get("title"),
+                            "result": write_result.get("result") or selected.get("title"),
                             "fixed_subtitles": write_result.get("fixed_subtitles") or [],
                             "candidate_count": len(candidates),
                             "search_results": len(search_result.get("results") or []),
@@ -196,7 +166,7 @@ class AutoTransferProcessor:
                     return {
                         "status": "written",
                         "target": target.get("label"),
-                        "result": selected.get("title"),
+                        "result": write_result.get("result") or selected.get("title"),
                         "written": write_result.get("written") or [],
                         "written_by_target": write_result.get("written_by_target") or {},
                         "ai_by_target": write_result.get("ai_by_target") or {},
@@ -208,25 +178,19 @@ class AutoTransferProcessor:
                         "candidate_count": len(candidates),
                         "search_results": len(search_result.get("results") or []),
                     }
-                last_reason = write_result.get("reason") or "下载包字幕未按偏好匹配"
-                last_reason_code = write_result.get("reason_code") or "write_failed"
-            except Exception as exc:
-                last_reason_code = failure_stage
-                last_reason = f"{'自动下载在线字幕失败' if failure_stage == 'download_failed' else '自动处理字幕失败'}: {owner._normalize_text(exc)}"
-                self._logger.warning(
-                    "[SubtitleManualUpload] %s target=%s provider=%s result=%s",
-                    last_reason,
-                    target.get("label"),
-                    selected.get("provider"),
-                    selected.get("title"),
-                )
-            finally:
-                shutil.rmtree(session_dir, ignore_errors=True)
+                failures.append({
+                    "provider": selected.get("provider"), "result": selected.get("title"),
+                    "stage": write_result.get("reason_code") or "write_failed",
+                    "reason": write_result.get("reason") or "下载包字幕未按偏好匹配",
+                })
+        finally:
+            shutil.rmtree(session_dir, ignore_errors=True)
 
         return {
             "status": "failed",
-            "reason_code": last_reason_code,
-            "reason": last_reason or ("未找到符合语言要求的字幕" if required is not None else "高置信结果未解析到可用字幕文件"),
+            **candidate_failure_result(
+                failures, "未找到符合语言要求的字幕" if required is not None else "高置信结果未解析到可用字幕文件",
+            ),
             "target": target.get("label"),
             "candidate_count": len(candidates),
             "search_results": len(search_result.get("results") or []),
@@ -318,6 +282,7 @@ class AutoTransferProcessor:
         required = required_auto_languages(
             getattr(owner, "_auto_subtitle_language_priority", None),
             strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
+            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
         )
         target = self._collaborators.target_from_entry(entry)
         strategy = owner._normalize_auto_transfer_subtitle_strategy(owner._auto_transfer_subtitle_strategy)

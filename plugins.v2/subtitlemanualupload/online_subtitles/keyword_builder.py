@@ -428,18 +428,22 @@ def _strong_title_matches(needle: str, haystack: str) -> bool:
     if not clean_needle or not clean_haystack:
         return False
     if _is_cjk_text(clean_needle):
-        if len(clean_needle) < 3:
-            return False
-        return clean_needle in clean_haystack
+        return len(clean_needle) >= 2 and clean_needle in clean_haystack
+    if re.fullmatch(r"[a-z0-9] [a-z0-9]+", clean_needle):
+        # Hyphenated releases are also published without a separator (X-Men / XMen).
+        compact = clean_needle.replace(" ", "")
+        if re.search(rf"(?<![a-z0-9]){re.escape(compact)}(?![a-z0-9])", clean_haystack):
+            return True
     parts = [
-        part
-        for part in re.split(r"\s+", clean_needle.lower())
-        if len(part) >= 3 and not re.fullmatch(r"(?:19\d{2}|20\d{2}|s\d{1,2}e\d{1,3}|s\d{1,2})", part)
+        part for part in clean_needle.split()
+        if not re.fullmatch(r"(?:19\d{2}|20\d{2}|s\d{1,2}e\d{1,3}|s\d{1,2})", part)
+        and part not in {"the", "a", "an", "of", "and", "s"}
     ]
-    if not parts:
+    # X in X-Men and other short title characters carry identity, not noise.
+    matches = [bool(re.search(rf"(?<![a-z0-9]){re.escape(part)}(?![a-z0-9])", clean_haystack)) for part in parts]
+    if not parts or any(not hit for part, hit in zip(parts, matches) if len(part) < 3):
         return False
-    matched = sum(1 for part in parts if re.search(rf"(?<![a-z0-9]){re.escape(part)}(?![a-z0-9])", clean_haystack.lower()))
-    return matched == len(parts) if len(parts) <= 2 else matched >= max(2, len(parts) - 1)
+    return all(matches) if len(parts) <= 2 else sum(matches) >= max(2, len(parts) - 1)
 
 
 def _is_ambiguous_single_title_alias(value: Any) -> bool:
