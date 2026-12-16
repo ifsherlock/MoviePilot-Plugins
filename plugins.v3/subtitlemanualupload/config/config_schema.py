@@ -56,6 +56,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "auto_multi_subtitle_mode": "best",
     "auto_subtitle_language_priority": list(DEFAULT_AUTO_LANGUAGE_PRIORITY),
     "auto_subtitle_language_strict": False,
+    "auto_subtitle_language_fallback": False,
     "auto_subtitle_format_priority": list(DEFAULT_AUTO_FORMAT_PRIORITY),
     "auto_ass_to_srt_for_ai": True,
     "timeline_max_offset_seconds": 120,
@@ -272,6 +273,7 @@ def normalize_plugin_config(
         "auto_multi_subtitle_mode": normalize_auto_multi_subtitle_mode(raw_config.get("auto_multi_subtitle_mode")),
         "auto_subtitle_language_priority": language_priority,
         "auto_subtitle_language_strict": language_strict,
+        "auto_subtitle_language_fallback": bool(raw_config.get("auto_subtitle_language_fallback", False)),
         "auto_subtitle_format_priority": normalize_auto_format_priority(
             raw_config.get("auto_subtitle_format_priority"),
             subtitle_exts or DEFAULT_AUTO_FORMAT_PRIORITY,
@@ -491,7 +493,7 @@ def build_config_form(
                             "model": "auto_subtitle_language_priority",
                             "label": "语言优先级",
                             "placeholder": "chi&eng,chi&jp,chi&kr,chi,cht,eng",
-                            "hint": "选了双语，已有字幕须满足所选双语之一，否则补充搜索；多选按顺序优先，找不到时不回退单语或 AI。",
+                            "hint": "选了双语，已有字幕须满足所选双语之一，否则补充搜索；多选按顺序优先；单语保底须单独开启，不回退到 AI。",
                             "persistentHint": True,
                         },
                         md=4,
@@ -501,7 +503,17 @@ def build_config_form(
                         {
                             "model": "auto_subtitle_language_strict",
                             "label": "仅接受所选语言",
-                            "hint": "未选择双语时，开启此项才限制为所选语言；无匹配不回退或提交 AI 翻译。双语要求始终生效。",
+                            "hint": "未选择双语时，开启此项才限制为所选语言；无匹配不回退或提交 AI 翻译。双语默认必需，单语保底须单独开启。",
+                            "persistentHint": True,
+                        },
+                        md=4,
+                    ),
+                    _col(
+                        "VSwitch",
+                        {
+                            "model": "auto_subtitle_language_fallback",
+                            "label": "允许所选单语保底",
+                            "hint": "默认关闭。须同时勾选双语和单语；开启后按所选顺序比较候选包，双语缺失时允许所选单语保底，严格模式也适用。",
                             "persistentHint": True,
                         },
                         md=4,

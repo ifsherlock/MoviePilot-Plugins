@@ -105,6 +105,7 @@ def test_backend_inventory_cli_outputs_valid_json_for_big_modules():
             assert target_packages[name]["python_files"] == [
                 "__init__.py",
                 "auto_transfer.py",
+                "auto_transfer_candidates.py",
                 "auto_transfer_models.py",
                 "auto_transfer_processor.py",
                 "auto_transfer_queue.py",

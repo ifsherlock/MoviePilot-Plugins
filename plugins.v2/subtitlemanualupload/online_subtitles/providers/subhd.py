@@ -146,7 +146,7 @@ class SubHDProvider(BaseSubtitleProvider):
             if not label:
                 alt_match = re.search(r'\balt=["\']([^"\']+)["\']', raw_label, flags=re.I)
                 label = html.unescape(alt_match.group(1)).strip() if alt_match else ""
-            assessment = _assess_result_match(title=label, keyword=keyword, targets=targets)
+            assessment = _assess_result_match(title=label, keyword=keyword, targets=targets, attrs={"douban_id": detail_id})
             if detail_id in seen or assessment["identity_status"] == "failed":
                 continue
             seen.add(detail_id)
@@ -180,12 +180,23 @@ class SubHDProvider(BaseSubtitleProvider):
                     status,
                 )
             return []
+        detail_match = re.search(r"/d/(\d+)", final_url or page_url)
+        identity_metadata = {"douban_id": detail_match.group(1) if detail_match else detail_id}
+        header = re.split(r"<a[^>]+href=[\"']/a/", text, maxsplit=1, flags=re.I)[0]
+        imdb = re.search(r"imdb\.com/title/(tt\d+)", header, flags=re.I)
+        if imdb:
+            identity_metadata["imdb_id"] = imdb.group(1)
+        conflict = automatic_identity_conflict(identity_metadata, targets)
+        if conflict:
+            logger.info("[SubtitleManualUpload] SubHD 详情身份冲突 detail_id=%s reason=%s", detail_id, conflict)
+            return []
         results = self._parse_subtitles(
             text,
             final_url or page_url,
             targets,
             query_plan,
             match_keyword=match_keyword,
+            identity_metadata=identity_metadata,
         )
         logger.info(
             "[SubtitleManualUpload] SubHD 详情页解析完成 detail_id=%s results=%s query_plan=%s",
@@ -203,6 +214,7 @@ class SubHDProvider(BaseSubtitleProvider):
         query_plan: str,
         *,
         match_keyword: str = "",
+        identity_metadata: Optional[Dict[str, Any]] = None,
     ) -> List[OnlineSubtitleResult]:
         results: List[OnlineSubtitleResult] = []
         target_episode = _target_episode_from_targets(targets)
@@ -214,7 +226,7 @@ class SubHDProvider(BaseSubtitleProvider):
                 if not include:
                     continue
             season, episode = _episode_from_text(title) or (0, 0)
-            assessment = _assess_result_match(title=title, keyword=match_keyword, targets=targets)
+            assessment = _assess_result_match(title=title, keyword=match_keyword, targets=targets, attrs=identity_metadata)
             if assessment["identity_status"] == "failed" and targets:
                 continue
             window_start = max(0, match.start() - 700)
@@ -239,6 +251,8 @@ class SubHDProvider(BaseSubtitleProvider):
                     note="通过 SubHD 自动搜索",
                     downloadable=True,
                     query_plan=query_plan,
+                    douban_id=(identity_metadata or {}).get("douban_id", ""),
+                    imdb_id=(identity_metadata or {}).get("imdb_id", ""),
                     identity_status=assessment["identity_status"],
                     match_detail=assessment["match_detail"],
                 )

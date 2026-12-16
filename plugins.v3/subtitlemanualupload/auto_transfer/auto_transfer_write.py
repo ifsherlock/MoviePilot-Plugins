@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from ..config.config_schema import normalize_auto_multi_subtitle_mode
 from ..matching.subtitle_language import auto_subtitle_sort_key, is_chinese_language_suffix, language_matches_preferences, required_auto_languages
 from ..matching.subtitle_formats import is_bitmap_subtitle
+from ..online_subtitles.matcher import automatic_identity_conflict
 from ..catalog.target_resolver import (
     auto_fill_missing_targets as fill_missing_target_ids,
     suggest_target as suggest_target_id,
@@ -88,6 +89,7 @@ class AutoTransferWriteStrategy:
         required = required_auto_languages(
             priority,
             strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
+            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
         )
         target_lookup = {item.get("id"): item for item in targets if item.get("id")}
         grouped: Dict[str, List[Dict[str, Any]]] = {}
@@ -150,6 +152,22 @@ class AutoTransferWriteStrategy:
         owner = self._owner
         targets = [self._collaborators.target_from_entry(entry) for entry in target_entries]
         target_entry_map = {owner._normalize_text(entry.get("id")): entry for entry in target_entries}
+        safe_uploads: List[Dict[str, Any]] = []
+        identity_rejections: List[str] = []
+        for prepared in prepared_uploads:
+            result = prepared.get("online_result") or selected_result or {}
+            conflict = automatic_identity_conflict(result, targets, member_name=prepared.get("source_name", ""))
+            if conflict:
+                identity_rejections.append(f"{prepared.get('source_name')}: {conflict}")
+            else:
+                safe_uploads.append(prepared)
+        if not safe_uploads and identity_rejections:
+            return {
+                "status": "failed", "reason_code": "identity_mismatch",
+                "reason": "；".join(dict.fromkeys(identity_rejections)),
+                "written_by_target": {}, "prepared_count": len(prepared_uploads),
+            }
+        prepared_uploads = safe_uploads
         force_low_confidence = any(bool(entry.get("_force_timeline_write")) for entry in target_entries)
         upload_map = {item["upload_id"]: item for item in prepared_uploads if item.get("upload_id")}
         chosen_items = [
@@ -166,11 +184,12 @@ class AutoTransferWriteStrategy:
                 "prepared_count": len(prepared_uploads),
             }
 
+        direct_selected = bool(getattr(owner, "_auto_subtitle_language_strict", False) or getattr(owner, "_auto_subtitle_language_fallback", False))
         direct_items = []
         foreign_items = []
         for item in chosen_items:
             source_path = upload_map[item["upload_id"]]["stored_path"]
-            if getattr(owner, "_auto_subtitle_language_strict", False) or is_chinese_language_suffix(item.get("language_suffix")) or is_bitmap_subtitle(source_path):
+            if direct_selected or is_chinese_language_suffix(item.get("language_suffix")) or is_bitmap_subtitle(source_path):
                 direct_items.append(item)
             else:
                 foreign_items.append(item)

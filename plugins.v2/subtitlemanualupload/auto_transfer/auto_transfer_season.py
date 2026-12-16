@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from .auto_transfer_candidates import candidate_failure_result, iter_prepared_candidates
+
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 import json
 import shutil
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..matching.subtitle_language import auto_rank_candidates, required_auto_languages
 from ..matching.subtitle_validation import validate_online_subtitle_files
@@ -161,6 +163,7 @@ class AutoTransferSeasonCache:
         required = required_auto_languages(
             getattr(owner, "_auto_subtitle_language_priority", None),
             strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
+            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
         )
         if not entries:
             return {"status": "skipped", "reason": "没有待处理目标", "written_by_target": {}}
@@ -191,6 +194,7 @@ class AutoTransferSeasonCache:
             candidates,
             getattr(owner, "_auto_subtitle_language_priority", None),
             strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
+            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
         )
         if not candidates:
             return {
@@ -200,37 +204,17 @@ class AutoTransferSeasonCache:
                 "search_results": len(search_result.get("results") or []),
             }
 
-        last_reason = ""
+        failures: List[Dict[str, Any]] = []
         best_partial_result: Optional[Dict[str, Any]] = None
-        for selected in candidates[:3]:
-            session_id = owner._hash_text(f"auto-season|{datetime.now().isoformat()}|{entries[0].get('id')}")[:16]
-            session_dir = owner.services.upload_session().get_session_root() / session_id
-            session_dir.mkdir(parents=True, exist_ok=True)
-            try:
-                downloads = service.download([selected])
-                prepared_uploads: List[Dict[str, Any]] = []
-                for downloaded in downloads:
-                    result = downloaded.get("result") or {}
-                    source_name = self._collaborators.online_download_name(
-                        downloaded.get("source_name", ""),
-                        downloaded.get("content") or b"",
-                        result,
-                    )
-                    extracted = self._collaborators.extract_subtitle_files(
-                        source_name,
-                        downloaded.get("content") or b"",
-                        session_dir,
-                    )
-                    for item in extracted:
-                        item["online_source"] = downloaded.get("provider")
-                        item["online_title"] = result.get("title", "")
-                        item["translation_source"] = result.get("translation_source", "unknown")
-                        if not item.get("archive_name") and source_name != item.get("source_name"):
-                            item["archive_name"] = source_name
-                    prepared_uploads.extend(extracted)
-                if not prepared_uploads:
-                    last_reason = "整季结果未解析到字幕文件"
-                    continue
+        session_id = owner._hash_text(f"auto-season|{datetime.now().isoformat()}|{entries[0].get('id')}")[:16]
+        session_dir = owner.services.upload_session().get_session_root() / session_id
+        session_dir.mkdir(parents=True, exist_ok=True)
+        collect = bool(getattr(owner, "_auto_subtitle_language_fallback", False))
+        try:
+            for selected, prepared_uploads in iter_prepared_candidates(
+                service, candidates[:5 if collect else 3], session_dir,
+                collaborators=self._collaborators, targets=targets, collect=collect, failures=failures,
+            ):
                 self._collaborators.store_cache(entries, prepared_uploads, selected)
                 write_result = self._collaborators.write_prepared_uploads_for_entries(
                     target_entries=entries,
@@ -248,19 +232,14 @@ class AutoTransferSeasonCache:
                     best_completed = owner._safe_int((best_partial_result or {}).get("completed_count"), 0)
                     if not best_partial_result or current_completed > best_completed:
                         best_partial_result = write_result
-                    last_reason = write_result.get("reason") or "整季包未完整覆盖当前集数"
                     continue
-                last_reason = write_result.get("reason") or "整季包未匹配当前集数"
-            except Exception as exc:
-                last_reason = f"整季包下载/解析失败: {owner._normalize_text(exc)}"
-                self._logger.warning(
-                    "[SubtitleManualUpload] %s provider=%s result=%s",
-                    last_reason,
-                    selected.get("provider"),
-                    selected.get("title"),
-                )
-            finally:
-                shutil.rmtree(session_dir, ignore_errors=True)
+                failures.append({
+                    "provider": selected.get("provider"), "result": selected.get("title"),
+                    "stage": write_result.get("reason_code") or "write_failed",
+                    "reason": write_result.get("reason") or "整季包未匹配当前集数",
+                })
+        finally:
+            shutil.rmtree(session_dir, ignore_errors=True)
         if best_partial_result:
             self._logger.warning(
                 "[SubtitleManualUpload] 未找到完整覆盖整季字幕包，使用最佳部分覆盖结果 result=%s completed=%s missing=%s",
@@ -270,8 +249,10 @@ class AutoTransferSeasonCache:
             )
             return best_partial_result
         return {
-            "status": "skipped",
-            "reason": last_reason or ("未找到符合语言要求的字幕" if required is not None else "整季包未能写入任何字幕"),
+            "status": "failed",
+            **candidate_failure_result(
+                failures, "未找到符合语言要求的字幕" if required is not None else "整季包未能写入任何字幕",
+            ),
             "written_by_target": {},
             "candidate_count": len(candidates),
             "search_results": len(search_result.get("results") or []),

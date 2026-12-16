@@ -33,6 +33,9 @@ class OnlineSubtitleResult:
     reject_reason: str = ""
     match_detail: str = ""
     translation_source: str = "unknown"
+    tmdb_id: str = ""
+    imdb_id: str = ""
+    douban_id: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         from .language import _language_category_from_text
@@ -67,6 +70,9 @@ class OnlineSubtitleResult:
             "reject_reason": self.reject_reason,
             "match_detail": self.match_detail,
             "translation_source": self.translation_source,
+            "tmdb_id": self.tmdb_id,
+            "imdb_id": self.imdb_id,
+            "douban_id": self.douban_id,
         }
 
 

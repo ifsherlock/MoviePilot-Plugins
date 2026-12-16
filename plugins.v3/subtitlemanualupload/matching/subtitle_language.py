@@ -495,13 +495,15 @@ def language_matches_preferences(suffix: Any, priority: Optional[List[str]]) -> 
     return bucket != "und" and bucket in normalize_auto_language_priority(priority)
 
 
-def required_auto_languages(priority: Optional[List[str]], *, strict: bool = False) -> Optional[List[str]]:
+def required_auto_languages(
+    priority: Optional[List[str]], *, strict: bool = False, allow_selected_fallback: bool = False
+) -> Optional[List[str]]:
     selected = normalize_auto_language_priority(priority)
     bilingual = [item for item in selected if item in LEGACY_BILINGUAL_BUCKETS]
-    # Selecting bilingual subtitles is a requirement even when monolingual fallbacks are selected.
-    if bilingual:
+    # Existing setups keep requiring a pair unless the user explicitly enables selected-language fallback.
+    if bilingual and not allow_selected_fallback:
         return bilingual
-    return selected if strict else None
+    return selected if strict or bilingual else None
 
 
 def online_result_language_bucket(item: Dict[str, Any]) -> str:
@@ -538,9 +540,9 @@ def auto_candidate_language_rank(item: Dict[str, Any], priority: Optional[List[s
 
 
 def auto_rank_candidates(
-    candidates: List[Dict[str, Any]], priority: Optional[List[str]], *, strict: bool
+    candidates: List[Dict[str, Any]], priority: Optional[List[str]], *, strict: bool, allow_selected_fallback: bool = False
 ) -> List[Dict[str, Any]]:
-    required = required_auto_languages(priority, strict=strict)
+    required = required_auto_languages(priority, strict=strict, allow_selected_fallback=allow_selected_fallback)
     if required == []:
         return []
     allowed = []

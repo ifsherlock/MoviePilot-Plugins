@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -158,44 +157,80 @@ def _years_from_file_info(file_info: Dict[str, Any]) -> List[int]:
     return sorted(set(years))
 
 
+def _identity_ids(value: Any) -> Dict[str, set[str]]:
+    ids: Dict[str, set[str]] = {"tmdb_id": set(), "imdb_id": set(), "douban_id": set()}
+    def collect(item: Any) -> None:
+        if isinstance(item, dict):
+            for key, raw in item.items():
+                field = str(key).lower().removeprefix("feature_")
+                if field in ids:
+                    normalized = _normalize_imdb_tt(raw) if field == "imdb_id" else str(raw or "").strip()
+                    if normalized and normalized not in {"0", "None", "null"}:
+                        ids[field].add(normalized)
+                else:
+                    collect(raw)
+        elif isinstance(item, list):
+            for child in item:
+                collect(child)
+    collect(value)
+    return ids
+
+
+def _metadata_conflict_reason(attrs: Dict[str, Any], targets: List[Dict[str, Any]]) -> str:
+    expected, found = _identity_ids(targets), _identity_ids(attrs)
+    for field in expected:
+        if expected[field] and found[field] and expected[field].isdisjoint(found[field]):
+            return {"tmdb_id": "TMDB 编号冲突", "imdb_id": "IMDb 编号冲突", "douban_id": "豆瓣编号冲突"}[field]
+    return ""
+
+
 def _opensubtitles_metadata_conflicts(attrs: Dict[str, Any], targets: List[Dict[str, Any]]) -> bool:
-    target_tmdb_ids = {
-        str(target.get("tmdb_id") or "").strip()
-        for target in targets or []
-        if str(target.get("tmdb_id") or "").strip()
-    }
-    target_imdb_ids = {
-        _normalize_imdb_tt(target.get("imdb_id"))
-        for target in targets or []
-        if _normalize_imdb_tt(target.get("imdb_id"))
-    }
-    result_tmdb_ids: set[str] = set()
-    result_imdb_ids: set[str] = set()
+    return bool(_metadata_conflict_reason(attrs, targets))
 
-    def collect(value: Any) -> None:
-        if isinstance(value, dict):
-            for key, item in value.items():
-                key_lower = str(key or "").lower()
-                if key_lower in {"tmdb_id", "feature_tmdb_id"}:
-                    text = str(item or "").strip()
-                    if text and text not in {"0", "None", "null"}:
-                        result_tmdb_ids.add(text)
-                    continue
-                if key_lower in {"imdb_id", "feature_imdb_id"}:
-                    imdb = _normalize_imdb_tt(item)
-                    if imdb:
-                        result_imdb_ids.add(imdb)
-                    continue
-                collect(item)
-        elif isinstance(value, list):
-            for item in value:
-                collect(item)
 
-    collect(attrs or {})
-    return bool(
-        (target_tmdb_ids and result_tmdb_ids and target_tmdb_ids.isdisjoint(result_tmdb_ids))
-        or (target_imdb_ids and result_imdb_ids and target_imdb_ids.isdisjoint(result_imdb_ids))
-    )
+def automatic_identity_conflict(
+    result: Dict[str, Any], targets: List[Dict[str, Any]], *, member_name: str = "",
+) -> str:
+    """Reject explicit conflicts; unlabelled subtitle files remain usable."""
+    if result.get("identity_status") == "failed":
+        return str(result.get("reject_reason") or "候选媒体身份不匹配")
+    conflict = _metadata_conflict_reason(result, targets)
+    if conflict:
+        return conflict
+    movie = any(str(target.get("media_type") or "").lower() in {"movie", "电影"} for target in targets)
+    aliases = _title_aliases({}, targets)
+    title = str(result.get("title") or "")
+    labels = [title, member_name] if member_name else [title]
+    extra = r"(?i)\b(?:mini[ ._-]*movie|short[ ._-]*film|shorts|featurette|extras?|specials?)\b|番外|短片|特典|花絮"
+    target_extra = any(re.search(extra, alias) for alias in aliases)
+    for label in labels:
+        hint = _episode_from_text(label)
+        has_season = bool(re.search(r"(?i)(?<![a-z0-9])s\d{1,2}(?![a-z0-9])|第\s*\d+\s*季", label))
+        if movie and (hint or has_season or _safe_int(result.get("season")) or _safe_int(result.get("episode"))
+                      or str(result.get("media_type") or "").lower() in {"tv", "episode", "series"}):
+            return "电影目标与剧集字幕冲突"
+        if movie and not target_extra and re.search(extra, label):
+            return "正片目标与番外或短片字幕冲突"
+        if not label:
+            continue
+        years = _extract_years(label)
+        target_year = _target_year_from_targets(targets)
+        if movie and target_year and years and target_year not in years:
+            return "年份冲突"
+        # A dated release or episode filename is positive identity evidence.
+        metadata_title = str(result.get("movie_name") or "")
+        known_series = not movie and label == title and any(_strong_title_matches(alias, metadata_title) for alias in aliases)
+        if aliases and (years or hint) and not known_series and not any(_strong_title_matches(alias, label) for alias in aliases):
+            return "包内文件片名不匹配" if label == member_name else "候选片名不匹配"
+        if hint and not movie:
+            season, episode = hint
+            if not any(
+                (not _safe_int(target.get("episode")) or _safe_int(target.get("episode")) == episode)
+                and (not season or not _safe_int(target.get("season")) or _safe_int(target.get("season")) == season)
+                for target in targets
+            ):
+                return "季集不匹配"
+    return ""
 
 
 def _safe_opensubtitles_title_identity(
@@ -294,20 +329,14 @@ def _assess_result_match(
             score += 28
             reasons.append("文件名标题命中")
 
-    for target in targets or []:
-        target_tmdb = str(target.get("tmdb_id") or "").strip()
-        target_imdb = str(target.get("imdb_id") or "").strip().lower()
-        text_values = json.dumps(attrs, ensure_ascii=False, default=str).lower()
-        if target_imdb and target_imdb in text_values:
-            metadata_matched = True
-            score += 40
-            reasons.append("IMDb 证据命中")
-            break
-        if target_tmdb and re.search(rf"(?<!\d){re.escape(target_tmdb)}(?!\d)", text_values):
-            metadata_matched = True
-            score += 40
-            reasons.append("TMDB 证据命中")
-            break
+    expected_ids, found_ids = _identity_ids(targets), _identity_ids(attrs)
+    metadata_matched = any(expected_ids[field] & found_ids[field] for field in expected_ids)
+    if metadata_matched:
+        score += 40
+        reasons.append("媒体编号命中")
+    reject_reason = automatic_identity_conflict(
+        {**attrs, "title": title}, targets, member_name=file_name,
+    )
 
     target_year = _target_year_from_targets(targets)
     result_years = result_years if result_years is not None else _extract_years(haystack)
@@ -317,7 +346,7 @@ def _assess_result_match(
             reasons.append("年份一致")
         else:
             year_reject_reason = "年份冲突"
-            reject_reason = year_reject_reason
+            reject_reason = reject_reason or year_reject_reason
     upload_year = _year_from_upload_date(attrs.get("upload_date") or attrs.get("uploaded_at"))
     if target_year and upload_year:
         if upload_year < target_year:
@@ -373,6 +402,7 @@ def _assess_result_match(
         or safe_tv_title_identity
     )
     if reject_reason:
+        score = 0
         identity_status = "failed"
     elif metadata_matched or (
         (title_matched or file_title_matched)
