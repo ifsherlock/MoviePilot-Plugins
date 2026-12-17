@@ -218,19 +218,23 @@ class AutoTransferWriteStrategy:
         written: List[Dict[str, Any]] = []
         simplified_count = 0
         operations: List[Dict[str, Any]] = []
+        skipped_target_ids: List[str] = []
         if direct_items:
             operations = owner._subtitle_writer().build_write_operations(direct_items, upload_map, target_entry_map)
-            if fallback:
-                # Searching for a preferred pair must not replace an existing single-language file.
-                operations = [op for op in operations if not op["destination_path"].exists()]
-                if not operations:
-                    return {"status": "skipped", "reason_code": "already_exists", "reason": "已保留现有字幕"}
             written, _, simplified_count = self._collaborators.write_operations_to_disk(
                 session_dir=session_dir,
                 operations=operations,
                 fix_timeline=True,
                 force_low_confidence=force_low_confidence,
+                auto_targets={target["id"]: target for target in targets},
+                preserve_existing=bool(fallback),
             )
+            # Keep the positional mapping to written results, including partial season packages.
+            direct_ids = {op["target_entry"]["id"] for op in operations}
+            operations = [op for op in operations if not op.get("already_exists")]
+            skipped = direct_ids - {op["target_entry"]["id"] for op in operations}
+            skipped_target_ids = [tid for tid in target_entry_map if tid in skipped]
+            foreign_items = [item for item in foreign_items if item["target_id"] not in skipped]
 
         ai_submit_result: Optional[Dict[str, Any]] = None
         fixed_subtitles: List[Dict[str, Any]] = []
@@ -279,7 +283,7 @@ class AutoTransferWriteStrategy:
                 if target_id and target_id in added_target_ids:
                     ai_by_target[target_id] = fixed_item
 
-        completed_target_ids = set(written_by_target) | set(ai_by_target)
+        completed_target_ids = set(written_by_target) | set(ai_by_target) | set(skipped_target_ids)
         total_completed = len(completed_target_ids)
         missing_target_ids = [target_id for target_id in target_entry_map if target_id not in completed_target_ids]
         coverage_complete = not missing_target_ids
@@ -289,7 +293,10 @@ class AutoTransferWriteStrategy:
         if not ai_by_target and (ai_failed_count or ai_skipped_count):
             reason = f"AI 字幕任务未新增，跳过 {ai_skipped_count} 个，失败 {ai_failed_count} 个"
         status, reason_code = "written", ""
-        if not total_completed:
+        if skipped_target_ids and not written and not ai_by_target:
+            status, reason_code = "skipped", "already_exists"
+            reason = "已保留现有字幕"
+        elif not total_completed:
             if foreign_items:
                 status, reason_code = "failed", "ai_submit_failed"
                 if ai_failed_count:
@@ -310,6 +317,7 @@ class AutoTransferWriteStrategy:
             "provider": "、".join(providers) or (selected_result or {}).get("provider"),
             "written": written,
             "written_by_target": written_by_target,
+            "skipped_target_ids": skipped_target_ids,
             "ai_by_target": ai_by_target,
             "ai_translate": ai_submit_result,
             "fixed_subtitles": fixed_subtitles,

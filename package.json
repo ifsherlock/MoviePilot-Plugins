@@ -40,7 +40,7 @@
         "name": "海拉鲁字幕大师",
         "description": "海拉鲁字幕大师，脱胎自 ChineseSubFinder；支持手动上传字幕、ZIP/RAR/7Z，选择本地电影/剧集后自动匹配并按媒体文件名落盘；网盘挂载暂不保证完整可用性。",
         "labels": "字幕,ChineseSubFinder,媒体库,整理",
-        "version": "0.1.105",
+        "version": "0.1.106",
         "icon": "https://raw.githubusercontent.com/ifsherlock/MoviePilot-Plugins/main/icons/hyrule-subtitle-master.png",
         "author": "ifsherlock",
         "author_url": "https://github.com/ifsherlock",
@@ -49,6 +49,7 @@
         "v3": false,
         "release": true,
         "history": {
+            "v0.1.106": "优化 #35 字幕内容去重。自动写入时，同一视频已有内容完全相同的外挂字幕就保留原文件和文件名，整季字幕按集跳过重复内容。",
             "v0.1.105": "优化 #29：复用 Emby 已存轨道识别内嵌字幕与中文 PGS，区分未探测和无字幕。新入库最多等到创建后 5 分钟补查一次，不消耗重试次数，修复目录变化引起的重复入队。",
             "v0.1.104": "修复 #30：保留短片名区分字符，自动匹配及写入前拦截编号、电影与剧集、番外及包内身份冲突，保留下载和解析失败阶段。优化 #20：新增默认关闭的所选单语保底，可跨候选包比较并保留所选双语与简中。",
             "v0.1.103": "修复 #20/#21：中文多字幕按转换后的语言去重，同包可同时保留双语和简中，明确选择的 chs 后缀保持不变。实现 #23：可选延后重试、有限次数与重启恢复，区分失败和跳过，避免重复 AI 提交。",

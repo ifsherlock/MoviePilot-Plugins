@@ -349,6 +349,7 @@ class AutoTransferSeasonCache:
         owner = self._owner
         written_by_target = season_result.get("written_by_target") or {}
         ai_by_target = season_result.get("ai_by_target") or {}
+        skipped_ids = set(season_result.get("skipped_target_ids") or [])
         remaining_entries: List[Dict[str, Any]] = []
         for entry in entries:
             key = self._collaborators.task_result_key(entry)
@@ -369,6 +370,11 @@ class AutoTransferSeasonCache:
                     **common,
                     "status": "written",
                     "written": [written_by_target[target_id]],
+                }
+            elif target_id in skipped_ids:
+                results[key] = {
+                    **common, "status": "skipped", "reason_code": "already_exists",
+                    "reason": "已保留现有字幕", "written_count": 0,
                 }
             elif target_id in ai_by_target:
                 results[key] = {

@@ -218,6 +218,26 @@ def backup_subtitle_if_needed(subtitle_path: Path) -> Optional[Path]:
     return backup_path
 
 
+def _same_subtitle_content(source: Path, existing: Path) -> bool:
+    with source.open("rb") as left, existing.open("rb") as right:
+        while True:
+            block = left.read(128 * 1024)
+            if block != right.read(128 * 1024):
+                return False
+            if not block:
+                return True
+
+
+def _auto_write_groups(operations: List[Dict[str, Any]]) -> Iterable[List[Dict[str, Any]]]:
+    # An IDX and its SUB are one subtitle, even when expanded far apart in the batch.
+    groups = {}
+    for operation in operations:
+        path = operation["destination_path"]
+        key = path.with_suffix("") if path.suffix.lower() in {".idx", ".sub"} else path
+        groups.setdefault((operation["target_entry"]["id"], key), []).append(operation)
+    return groups.values()
+
+
 class SubtitleWriter:
     def __init__(
         self,
@@ -314,6 +334,34 @@ class SubtitleWriter:
         except Exception as exc:
             self._logger.warning("[SubtitleManualUpload] 通知 Emby 扫描外挂字幕失败，不影响字幕写入: %s", exc)
 
+    def _already_present(self, group: List[Dict[str, Any]], subtitles: List[Dict[str, Any]]) -> bool:
+        if not subtitles:
+            return False
+        sources = [op["write_source_path"] for op in group]
+        sizes = [source.stat().st_size for source in sources]
+        # Match a complete VobSub pair under one existing stem, never two unrelated halves.
+        if len(group) == 2:
+            pairs = {}
+            for item in subtitles:
+                if item.get("path"):
+                    path = Path(item["path"])
+                    pairs.setdefault(path.with_suffix(""), {})[path.suffix.lower()] = item
+            extensions = [op["destination_path"].suffix.lower() for op in group]
+            candidates = (
+                [pair[ext] for ext in extensions] for pair in pairs.values() if ".idx" in pair and ".sub" in pair
+            )
+        else:
+            candidates = ([item] for item in subtitles if item.get("path"))
+        for candidate in candidates:
+            if any(item.get("size") != size for item, size in zip(candidate, sizes)):
+                continue
+            try:
+                if all(_same_subtitle_content(source, Path(item["path"])) for source, item in zip(sources, candidate)):
+                    return True
+            except OSError as exc:
+                self._logger.warning("[SubtitleManualUpload] 已有字幕内容比对失败: %s", exc)
+        return False
+
     def write_operations_to_disk(
         self,
         *,
@@ -322,11 +370,19 @@ class SubtitleWriter:
         fix_timeline: bool = False,
         allow_risky_offset: bool = False,
         force_low_confidence: bool = False,
+        auto_targets: Optional[Dict[str, Dict[str, Any]]] = None,
+        preserve_existing: bool = False,
     ) -> Tuple[List[Dict[str, Any]], int, int]:
         owner = self._owner
         fixed_dir = session_dir / "timeline_fixed"
         simplified_dir = session_dir / "simplified"
         encoded_dir = session_dir / "utf8"
+        if auto_targets is not None and preserve_existing:
+            for group in _auto_write_groups(operations):
+                if any(op["destination_path"].exists() for op in group):
+                    for op in group:
+                        op["already_exists"] = True
+            operations = [op for op in operations if not op.get("already_exists")]
         for operation in operations:
             operation["write_source_path"] = operation["source_path"]
             if is_text_subtitle(operation["source_path"]):
@@ -430,6 +486,17 @@ class SubtitleWriter:
                 )
             self.maybe_convert_operation_to_simplified(operation, simplified_dir)
 
+        # Compare the actual output after encoding, timeline adjustment and conversion.
+        if auto_targets is not None:
+            for group in _auto_write_groups(operations):
+                target = auto_targets[group[0]["target_entry"]["id"]]
+                if self._already_present(group, target.get("subtitles") or []):
+                    for op in group:
+                        op["already_exists"] = True
+            operations = [op for op in operations if not op.get("already_exists")]
+            if not operations:
+                return [], 0, 0
+
         written_results = []
         for operation in operations:
             destination_path = operation["destination_path"]
@@ -441,11 +508,13 @@ class SubtitleWriter:
             shutil.copyfile(operation["write_source_path"], temp_path)
             temp_path.replace(destination_path)
             timeline_result = operation.get("timeline_result")
+            entry = operation["target_entry"]
+            target = auto_targets[entry["id"]] if auto_targets is not None else owner._target_from_entry(entry)
             written_results.append(
                 {
                     "source_name": operation["upload_info"].get("source_name"),
                     "archive_name": operation["upload_info"].get("archive_name"),
-                    "target_label": owner._target_from_entry(operation["target_entry"]).get("label"),
+                    "target_label": target.get("label"),
                     "output_name": operation["destination_name"],
                     "output_path": str(destination_path),
                     "backup_path": str(backup_path) if backup_path else "",
