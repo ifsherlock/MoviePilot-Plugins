@@ -12,6 +12,7 @@ from app.log import logger
 
 from ..config.config_schema import host_from_url, normalize_provider_ids
 from ..online.online_subtitle import CaptchaRequiredError, build_search_keywords
+from ..online_subtitles.subhd_access import clear_pause
 from .request_helpers import (
     filter_unlocked_target_ids,
     enrich_targets_with_media,
@@ -36,6 +37,8 @@ def download_online_results_to_uploads(
     invalid_files: List[Dict[str, str]] = []
     downloads = services.online_subtitles().download(selected_results)
     for downloaded in downloads:
+        if downloaded.get("provider") == "subhd":
+            clear_pause(owner)
         result = downloaded.get("result") or {}
         source_name = upload_session.normalize_online_download_name(
             downloaded.get("source_name", ""),

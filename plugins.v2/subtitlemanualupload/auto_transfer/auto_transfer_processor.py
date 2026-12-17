@@ -9,7 +9,10 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from ..matching.subtitle_language import auto_rank_candidates, required_auto_languages
 from ..online.online_subtitle import build_search_keywords
 from .auto_transfer_models import AUTO_TRANSFER_RETRY_REASONS
-from .auto_transfer_candidates import candidate_failure_result, fallback_languages, iter_prepared_candidates
+from .auto_transfer_candidates import (
+    available_providers, candidate_failure_result, fallback_languages, iter_prepared_candidates,
+    paused_result, remember_search_pause,
+)
 
 
 @dataclass(frozen=True)
@@ -69,6 +72,9 @@ class AutoTransferProcessor:
         providers = self._collaborators.search_providers()
         if not providers:
             return {"status": "failed", "reason_code": "not_configured", "reason": "未配置可用在线字幕源", "target": target.get("label")}
+        providers, pause = available_providers(owner, providers)
+        if pause and not providers:
+            return {**paused_result(pause), "target": target.get("label")}
         keywords = self._collaborators.search_keywords_for_entry(entry, target)
         if not keywords:
             return {"status": "failed", "reason_code": "missing_keywords", "reason": "没有可用搜索关键词", "target": target.get("label")}
@@ -83,6 +89,7 @@ class AutoTransferProcessor:
         except Exception as exc:
             self._logger.warning("[SubtitleManualUpload] 自动搜索字幕失败 target=%s error=%s", target.get("label"), exc)
             return {"status": "failed", "reason_code": "search_failed", "reason": f"自动搜索字幕失败: {exc}", "target": target.get("label")}
+        remember_search_pause(owner, search_result)
         candidates = [
             item
             for item in search_result.get("results") or []
@@ -114,7 +121,7 @@ class AutoTransferProcessor:
         session_dir.mkdir(parents=True, exist_ok=True)
         try:
             for selected, prepared_uploads, prefer_only in iter_prepared_candidates(
-                service, candidates[:5], session_dir,
+                service, candidates, session_dir, owner=owner, max_attempts=5,
                 collaborators=self._collaborators, targets=[target],
                 collect=bool(fallback_languages(owner)),
                 failures=failures,

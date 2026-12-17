@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from .auto_transfer_candidates import candidate_failure_result, fallback_languages, iter_prepared_candidates
+from .auto_transfer_candidates import (
+    available_providers, candidate_failure_result, fallback_languages, iter_prepared_candidates,
+    paused_result, remember_search_pause,
+)
 
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -170,6 +173,9 @@ class AutoTransferSeasonCache:
         providers = self._collaborators.search_providers()
         if not providers:
             return {"status": "skipped", "reason": "未配置可用在线字幕源", "written_by_target": {}}
+        providers, pause = available_providers(owner, providers)
+        if pause and not providers:
+            return {**paused_result(pause), "written_by_target": {}}
         targets = [self._collaborators.target_from_entry(entry) for entry in entries]
         media = self._collaborators.media_for_transfer_entry(entries[0])
         owner._apply_tmdb_detail(targets[0], media)
@@ -185,6 +191,7 @@ class AutoTransferSeasonCache:
             targets=targets,
             scope="season",
         )
+        remember_search_pause(owner, search_result)
         candidates = [
             item
             for item in search_result.get("results") or []
@@ -212,7 +219,7 @@ class AutoTransferSeasonCache:
         collect = bool(fallback_languages(owner))
         try:
             for selected, prepared_uploads, prefer_only in iter_prepared_candidates(
-                service, candidates[:5 if collect else 3], session_dir,
+                service, candidates, session_dir, owner=owner, max_attempts=5 if collect else 3,
                 collaborators=self._collaborators, targets=targets, collect=collect, failures=failures,
             ):
                 try:

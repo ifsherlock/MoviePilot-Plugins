@@ -7,6 +7,7 @@ from .models import *  # noqa: F401,F403
 from .providers import AssrtProvider, OpenSubtitlesProvider, SubHDProvider, SubtitleCatProvider, SubDLProvider
 from .providers.base import BaseSubtitleProvider
 from .catalog import PROVIDER_SPECS, supports_search
+from .subhd_access import SubHDRestricted
 from .shared import *  # noqa: F401,F403
 
 class OnlineSubtitleSearchService:
@@ -113,7 +114,7 @@ class OnlineSubtitleSearchService:
                 ],
             }
         results: List[OnlineSubtitleResult] = []
-        provider_messages: List[Dict[str, str]] = []
+        provider_messages: List[Dict[str, Any]] = []
         try:
             for provider_id in provider_ids:
                 provider = self.providers[provider_id]
@@ -125,6 +126,12 @@ class OnlineSubtitleSearchService:
                 try:
                     found = provider.search_all(keywords, targets, scope)
                     results.extend(found)
+                except SubHDRestricted as exc:
+                    provider_messages.append({
+                        "provider": provider_id, "level": "warning", "message": str(exc),
+                        "retry_at": exc.pause.retry_at, "verification": exc.pause.verification,
+                    })
+                    continue
                 except Exception as exc:
                     message = _compact_error_message(str(exc))
                     if message not in provider_errors:

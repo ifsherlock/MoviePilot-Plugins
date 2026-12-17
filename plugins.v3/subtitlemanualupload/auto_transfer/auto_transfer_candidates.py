@@ -5,6 +5,24 @@ from typing import Any, Dict, Iterator, List, Tuple
 
 from ..matching.subtitle_language import LEGACY_BILINGUAL_BUCKETS, normalize_auto_language_priority
 from ..online_subtitles.matcher import automatic_identity_conflict
+from ..online_subtitles.subhd_access import SubHDPause, SubHDRestricted, active_pause
+
+
+def available_providers(owner: Any, providers: List[str]) -> Tuple[List[str], SubHDPause | None]:
+    pause = active_pause(owner)
+    if pause:
+        return [provider for provider in providers if provider != "subhd"], pause
+    return providers, None
+
+
+def paused_result(pause: SubHDPause) -> Dict[str, Any]:
+    return {"status": "failed", "reason_code": "download_failed", "reason": pause.message}
+
+
+def remember_search_pause(owner: Any, search_result: Dict[str, Any]) -> None:
+    for message in search_result.get("messages", []):
+        if message.get("provider") == "subhd" and message.get("retry_at"):
+            owner._subhd_auto_pause = SubHDPause(message["message"], message["retry_at"], message["verification"])
 
 
 def fallback_languages(owner: Any) -> List[str]:
@@ -21,6 +39,8 @@ def iter_prepared_candidates(
     candidates: List[Dict[str, Any]],
     session_dir: Path,
     *,
+    owner: Any,
+    max_attempts: int,
     collaborators: Any,
     targets: List[Dict[str, Any]],
     collect: bool,
@@ -29,7 +49,13 @@ def iter_prepared_candidates(
     """Keep candidate errors visible and optionally compare packages before writing."""
     collected: List[Dict[str, Any]] = []
     last_result: Dict[str, Any] = {}
+    attempted = 0
     for index, selected in enumerate(candidates):
+        if attempted >= max_attempts:
+            break
+        if selected.get("provider") == "subhd" and active_pause(owner):
+            continue
+        attempted += 1
         failure_start = len(failures)
         context = {"provider": selected.get("provider"), "result": selected.get("title")}
         conflict = automatic_identity_conflict(selected, targets)
@@ -38,6 +64,10 @@ def iter_prepared_candidates(
             continue
         try:
             downloads = service.download([selected])
+        except SubHDRestricted as exc:
+            owner._subhd_auto_pause = exc.pause
+            failures.append({**context, "stage": "download_failed", "reason": exc.pause.message})
+            continue
         except Exception as exc:
             failures.append({**context, "stage": "download_failed", "reason": f"下载失败: {exc}"})
             continue
@@ -76,7 +106,7 @@ def iter_prepared_candidates(
             continue
         last_result = selected
         collected.extend(prepared)
-        if index + 1 < len(candidates):
+        if attempted < max_attempts and index + 1 < len(candidates):
             # Check actual tracks before downloading another package. Defer singles until the last pass.
             yield selected, collected, True
     if collected:

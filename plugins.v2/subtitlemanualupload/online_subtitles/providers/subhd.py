@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+from urllib.error import HTTPError
+
 from ..captcha.subhd import SubHDSvgCaptchaSolver
 from ..clients import *  # noqa: F401,F403
 from ..language import *  # noqa: F401,F403
 from ..matcher import *  # noqa: F401,F403
 from ..models import *  # noqa: F401,F403
 from ..shared import *  # noqa: F401,F403
+from ..subhd_access import SubHDRestricted, check_subhd_message
 from .base import BaseSubtitleProvider, _subhd_manual_url
 
 class SubHDProvider(BaseSubtitleProvider):
@@ -17,6 +20,29 @@ class SubHDProvider(BaseSubtitleProvider):
         status = super().status()
         status["message"] = "使用豆瓣 ID 或标题自动搜索，必要时自动处理下载验证码"
         return status
+
+    def _get_page(self, url: str, *, referer: str):
+        response = self.fetcher.get_text(url, referer=referer)
+        if response[0] == 429:
+            raise SubHDRestricted.throttled()
+        return response
+
+    @staticmethod
+    def _download_request(request, *args, referer: str):
+        try:
+            return request(*args, referer=referer)
+        except ValueError as exc:
+            # OnlinePageClient retains the HTTP response as the underlying cause.
+            response = exc.__cause__
+            if isinstance(response, HTTPError) and response.code == 429:
+                raise SubHDRestricted.throttled(response.headers.get("Retry-After", "")) from exc
+            raise
+
+    def _post_download(self, url: str, payload: Dict[str, Any], *, referer: str) -> Dict[str, Any]:
+        data = self._download_request(self.fetcher.post_json, url, payload, referer=referer)
+        if not data.get("success"):
+            check_subhd_message(str(data.get("msg") or data.get("message") or ""))
+        return data
 
     def manual_url(self, keyword: str) -> str:
         return _subhd_manual_url(self.root_url, keyword)
@@ -30,6 +56,8 @@ class SubHDProvider(BaseSubtitleProvider):
         def attempt(label: str, callback):
             try:
                 return callback()
+            except SubHDRestricted:
+                raise
             except Exception as exc:
                 message = _compact_error_message(str(exc))
                 if message not in errors:
@@ -86,7 +114,7 @@ class SubHDProvider(BaseSubtitleProvider):
     def _search_keyword(self, keyword: str, targets: List[Dict[str, Any]]) -> List[OnlineSubtitleResult]:
         if not keyword:
             return []
-        status, text, final_url = self.fetcher.get_text(self.manual_url(keyword), referer=self.root_url)
+        status, text, final_url = self._get_page(self.manual_url(keyword), referer=self.root_url)
         if status >= 400 or not text:
             logger.warning(
                 "[SubtitleManualUpload] SubHD 标题搜索页面不可用 keyword=%s status=%s",
@@ -124,6 +152,8 @@ class SubHDProvider(BaseSubtitleProvider):
                         match_keyword=keyword,
                     )
                 )
+            except SubHDRestricted:
+                raise
             except Exception as exc:
                 logger.warning(
                     "[SubtitleManualUpload] SubHD 详情候选失败，继续下一个 detail_id=%s error=%s",
@@ -165,7 +195,7 @@ class SubHDProvider(BaseSubtitleProvider):
         if not detail_id:
             return []
         page_url = f"{self.root_url}/d/{quote(detail_id)}"
-        status, text, final_url = self.fetcher.get_text(page_url, referer=self.root_url)
+        status, text, final_url = self._get_page(page_url, referer=self.root_url)
         if status >= 400 or not text:
             if status == 404:
                 logger.info(
@@ -263,7 +293,7 @@ class SubHDProvider(BaseSubtitleProvider):
         imdb = _normalize_imdb_tt(imdb_id)
         if not imdb:
             return ""
-        status, text, _ = self.fetcher.get_text(f"{self.root_url}/search/{quote(imdb)}", referer=self.root_url)
+        status, text, _ = self._get_page(f"{self.root_url}/search/{quote(imdb)}", referer=self.root_url)
         if status >= 400 or not text:
             return ""
         ids = _extract_unique_matches(r'href=["\']/d/(\d+)["\']', text)
@@ -348,9 +378,11 @@ class SubHDProvider(BaseSubtitleProvider):
         for href in links:
             file_url = urljoin(base_url, html.unescape(href))
             try:
-                filename, content, final_url = self.fetcher.get_bytes(file_url, referer=referer)
+                filename, content, final_url = self._download_request(self.fetcher.get_bytes, file_url, referer=referer)
                 if content and not _looks_like_html_bytes(content, filename or final_url):
                     return filename, content
+            except SubHDRestricted:
+                raise
             except Exception as exc:
                 logger.info("[SubtitleManualUpload] SubHD 下载候选链接失败 host=%s error=%s", _host(file_url), exc)
         return None
@@ -359,7 +391,7 @@ class SubHDProvider(BaseSubtitleProvider):
         page_url = str(result.get("page_url") or result.get("download_url") or "").replace("subhd-page:", "", 1)
         if not page_url:
             raise ValueError("SubHD 缺少下载页面")
-        status, text, _ = self.fetcher.get_text(page_url, referer=self.root_url)
+        status, text, _ = self._get_page(page_url, referer=self.root_url)
         if status >= 400 or not text:
             raise ValueError("SubHD 下载页面不可访问")
         down_match = re.search(r'href=["\']([^"\']*/down/[A-Za-z0-9_-]+[^"\']*)["\']', text, re.I)
@@ -369,7 +401,7 @@ class SubHDProvider(BaseSubtitleProvider):
             sid_match = re.search(r'\bdata-sid=["\']([A-Za-z0-9_-]+)["\']', text, re.I)
             if not sid_match:
                 raise ValueError("SubHD 未找到下载按钮")
-            prepare_data = self.fetcher.post_json(
+            prepare_data = self._post_download(
                 f"{self.root_url}/api/sub/prepare-download",
                 {"sid": sid_match.group(1)},
                 referer=page_url,
@@ -381,13 +413,13 @@ class SubHDProvider(BaseSubtitleProvider):
         sid = Path(urlparse(down_url).path).name
         if not sid:
             raise ValueError("SubHD 下载按钮缺少 sid")
-        down_status, down_text, down_final_url = self.fetcher.get_text(down_url, referer=page_url)
+        down_status, down_text, down_final_url = self._get_page(down_url, referer=page_url)
         payload = {"sid": sid, "cap": captcha_code or ""}
         api_url = f"{self.root_url}/api/sub/down"
-        data = self.fetcher.post_json(api_url, payload, referer=down_url)
+        data = self._post_download(api_url, payload, referer=down_url)
         if data.get("pass") is False and not payload["cap"]:
             payload["cap"] = SubHDSvgCaptchaSolver().solve(str(data.get("msg") or ""))
-            data = self.fetcher.post_json(api_url, payload, referer=down_url)
+            data = self._post_download(api_url, payload, referer=down_url)
         if not data.get("success"):
             raise ValueError("SubHD 下载验证码校验失败或接口未返回下载地址")
         file_url = self._extract_api_download_url(data)
@@ -410,7 +442,7 @@ class SubHDProvider(BaseSubtitleProvider):
             )
             raise ValueError("SubHD API 未返回下载地址")
         resolved_url = urljoin(self.root_url, file_url)
-        filename, content, final_url = self.fetcher.get_bytes(resolved_url, referer=down_url)
+        filename, content, final_url = self._download_request(self.fetcher.get_bytes, resolved_url, referer=down_url)
         if _looks_like_html_bytes(content, filename or final_url):
             text = _decode_bytes(content, filename)
             fallback = self._download_first_valid_link(_extract_download_hrefs(text), final_url or resolved_url, resolved_url)

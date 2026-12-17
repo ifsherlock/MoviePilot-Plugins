@@ -6,6 +6,7 @@ from starlette.concurrency import run_in_threadpool
 from app.schemas.types import NotificationType
 from app.sdk.logging import logger
 
+from ..online_subtitles.subhd_access import clear_pause
 from .online_download_tasks import online_download_tasks
 
 
@@ -36,7 +37,9 @@ def _start(owner, browser, *, reminder: bool = False):
                 browser.mark_reminded()
 
         try:
-            return browser.renew(report)
+            state = browser.renew(report)
+            clear_pause(owner, verified_only=True)
+            return state
         except ValueError:
             if reminder and not sent:
                 logger.warning("[SubtitleManualUpload] 定时续期未能获取 SubHD 验证数字")

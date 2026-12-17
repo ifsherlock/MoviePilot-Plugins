@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from ..online_subtitles.subhd_access import queue_pause
 from .auto_transfer_models import (
     AUTO_TRANSFER_ACTIVE_STATUSES,
     AUTO_TRANSFER_PUBLIC_STATUSES,
@@ -440,6 +441,10 @@ class AutoTransferQueue:
             due = [task for task in pending if float(task.get("next_run_ts") or 0) <= now]
             if not due:
                 return [], min(60.0, min(float(task["next_run_ts"]) for task in pending) - now)
+            # Leave untouched work in the queue, including its retry budget.
+            pause = queue_pause(owner)
+            if pause:
+                return [], min(60.0, max(0.2, pause.retry_at - now))
             first = due[0]
             group_key = owner._normalize_text(first.get("group_key"))
             group = [task for task in due if owner._normalize_text(task.get("group_key")) == group_key]
@@ -511,8 +516,11 @@ class AutoTransferQueue:
         with owner._transfer_auto_lock:
             tasks = [owner._json_clone(task) for task in (owner._auto_transfer_tasks or OrderedDict()).values()]
         pending_position = 0
+        pause = queue_pause(owner)
         public_tasks: List[Dict[str, Any]] = []
         for task in tasks[-limit:]:
+            if pause and task.get("status") in {"pending", "retry_wait"} and task["next_run_ts"] < pause.retry_at:
+                task.update(message=pause.message, next_run_ts=pause.retry_at)
             if task.get("status") == "pending":
                 pending_position += 1
             public_tasks.append(

@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from app.sdk.config import settings
 
 from .shared import _looks_like_html_bytes
+from .subhd_access import SubHDRestricted, check_subhd_message
 
 _PROFILE_LOCK = Lock()
 _PAGE_TIMEOUT = 12_000
@@ -163,6 +164,8 @@ class SubHDBrowser:
         response = detail.goto(
             f"{self.root_url}/a/{subtitle_id}", wait_until="domcontentloaded", timeout=_PAGE_TIMEOUT
         )
+        if response and response.status == 429:
+            raise SubHDRestricted.throttled(response.headers.get("retry-after", ""))
         if not response or not response.ok or _origin(detail.url) != self.origin:
             raise ValueError("SubHD 字幕详情页无法访问")
         with detail.expect_popup(timeout=_PAGE_TIMEOUT) as opened:
@@ -179,6 +182,13 @@ class SubHDBrowser:
     def _click_and_read(page, progress: WeChatProgress | None, verified, *, verify_only=False):
         files = []
         alerts = []
+        throttled = None
+
+        def check_response(response):
+            nonlocal throttled
+            if (response.status == 429 and urlsplit(response.url).path.startswith("/api/sub/")
+                    and _origin(response.url) == _origin(page.url)):
+                throttled = SubHDRestricted.throttled(response.headers.get("retry-after", ""))
 
         def dismiss(dialog):
             alerts.append(dialog.message)
@@ -186,6 +196,7 @@ class SubHDBrowser:
 
         page.on("download", lambda download: files.append(download))
         page.on("dialog", dismiss)
+        page.on("response", check_response)
         button = page.locator(_SUBMIT).first
         button.wait_for(timeout=_PAGE_TIMEOUT)
         wechat = page.locator(_WECHAT_BOX)
@@ -199,14 +210,19 @@ class SubHDBrowser:
         tries = 0
         prompted = False
         while not files:
+            if throttled:
+                raise throttled
             if progress:
                 shown_code = last_code if wechat_deadline and (
                     monotonic() >= wechat_deadline - _WECHAT_TIMEOUT + _WECHAT_STATUS_GRACE
                 ) else ""
                 progress(shown_code)
                 prompted = prompted or bool(shown_code)
-            if alerts or limit.is_visible():
-                raise ValueError(alerts[0] if alerts else limit.inner_text())
+            if alerts:
+                check_subhd_message(alerts[0])
+                raise ValueError(alerts[0])
+            if limit.is_visible():
+                check_subhd_message(limit.inner_text(), limit=True)
             needs_wechat = wechat.is_visible()
             if needs_wechat:
                 clicked = False
@@ -216,7 +232,7 @@ class SubHDBrowser:
                         wechat_deadline = monotonic() + _WECHAT_TIMEOUT
                         last_code = code
                     if progress is None and monotonic() >= wechat_deadline - _WECHAT_TIMEOUT + _WECHAT_STATUS_GRACE:
-                        raise ValueError("SubHD 需要公众号验证，请从在线字幕下载预览完成一次授权")
+                        raise SubHDRestricted("SubHD 需要公众号验证，请从在线字幕下载预览完成一次授权", verification=True)
                 else:
                     message = wechat.locator(".download-wechat-message").text_content(timeout=1500) or ""
                     if "失效" in message or "获取数字失败" in message:
@@ -235,7 +251,7 @@ class SubHDBrowser:
             if not clicked and not needs_wechat and button.is_enabled():
                 tries += 1
                 if tries > 3:
-                    raise ValueError("SubHD 多次要求验证，请重新打开下载页重试")
+                    raise SubHDRestricted("SubHD 多次要求验证，请重新打开下载页重试", verification=True)
                 button.click(timeout=4000)
                 clicked = True
                 deadline = monotonic() + _DOWNLOAD_TIMEOUT
@@ -245,7 +261,7 @@ class SubHDBrowser:
                 if last_code:
                     raise ValueError("SubHD 公众号验证数字已过期，请重新下载生成新数字")
                 if turnstile.is_visible():
-                    raise ValueError("SubHD 页面仍要求人机验证，请在官网完成该次下载")
+                    raise SubHDRestricted("SubHD 页面仍要求人机验证，请在官网完成该次下载", verification=True)
                 raise ValueError("等待 SubHD 返回字幕文件超时")
             page.wait_for_timeout(400)
         if progress:
