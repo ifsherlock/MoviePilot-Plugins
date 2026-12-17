@@ -1,0 +1,39 @@
+name: 报告阻塞性故障
+description: 项目已进入基础功能维护阶段，仅受理导致核心功能无法使用的故障。请勿提交新功能需求。
+title: "[阻塞性故障] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## 提交前请先阅读
+        本项目的主要功能已基本完善，现已进入**基础功能维护阶段**。仅受理阻塞性故障，例如插件无法启动、核心任务持续失败或流程卡住无法完成。
+
+        请勿新开功能需求、界面偏好或单个资源适配类议题。如已有相同问题，请在原帖补充复现信息。
+
+        有改进想法，欢迎借助 AI 分析已有议题和源码，在相关讨论中分享通用方案、影响范围和验证方法。已有实现也欢迎提交 Pull Request（合并请求）。
+  - type: input
+    id: environment
+    attributes:
+      label: 插件名称、插件版本和 MoviePilot 版本
+      placeholder: 请填写具体版本号
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: 哪个核心功能无法使用？
+      description: 请说明预期结果、实际现象，以及故障影响了哪些任务。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 如何复现？
+      description: 请按顺序列出相关设置、操作步骤和出错的位置。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 相关日志或截图（可选）
+      description: 只附出错前后的必要信息，请先移除账号、密钥、Cookie、私有地址等敏感信息。
