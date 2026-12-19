@@ -107,6 +107,7 @@ export function timelineResultText(item) {
   const timeline = item?.timeline || {}
   if (!timeline.enabled) return '未启用智能调轴'
   const base = timelineBaseText(timeline.base)
+  if (timeline.kept_original) return '调轴低可信，已保留原始时间轴'
   if (timeline.applied) {
     return `已调轴 ${formatOffset(timeline.offset_seconds)} · ${base}`
   }

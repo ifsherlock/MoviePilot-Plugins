@@ -1,6 +1,8 @@
+import logging
 import os
 import traceback
-from typing import Any, Callable, List
+from pathlib import Path
+from typing import Any, Callable, List, Optional
 
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
@@ -8,11 +10,25 @@ from watchdog.observers import Observer
 from ..core.models import GenerationMode, OverwritePolicy, SourcePolicy, TaskSource, TriggerType
 
 
-def transfer_video_paths(event: Any, media_extensions: List[str]) -> List[str]:
+def _resolve_monitor_path(path: str) -> Optional[Path]:
+    try:
+        return Path(path).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        logging.getLogger(__name__).warning("[AutoSubv3] 无法解析监控或入库路径 %s: %s", path, exc)
+        return None
+
+
+def transfer_video_paths(
+    event: Any, media_extensions: List[str], monitor_paths: Optional[List[str]] = None,
+) -> List[str]:
     event_data = getattr(event, "event_data", None)
     transferinfo = event_data.get("transferinfo") if isinstance(event_data, dict) else getattr(event_data, "transferinfo", None)
     paths = transferinfo.get("file_list_new") if isinstance(transferinfo, dict) else getattr(transferinfo, "file_list_new", None)
     if not isinstance(paths, (list, tuple, set)):
+        return []
+    configured = [path.strip() for path in monitor_paths or [] if path.strip()]
+    roots = [root for path in configured if (root := _resolve_monitor_path(path)) is not None]
+    if configured and not roots:
         return []
     allowed = {str(extension).lower() for extension in media_extensions}
     result = []
@@ -23,6 +39,10 @@ def transfer_video_paths(event: Any, media_extensions: List[str]) -> List[str]:
         path = str(path).strip()
         if not path or os.path.splitext(path)[1].lower() not in allowed or not os.path.isfile(path):
             continue
+        if roots:
+            candidate = _resolve_monitor_path(path)
+            if candidate is None or not any(candidate.is_relative_to(root) for root in roots):
+                continue
         path = os.path.normpath(path)
         key = os.path.normcase(path)
         if key not in seen:

@@ -128,11 +128,19 @@ def _douban_seasons_from_text(value: Any) -> List[int]:
     text = str(value or "")
     seasons: List[int] = []
     for pattern in (
-        r"(?i)\bS0?(\d{1,2})(?:[\s._-]*E\d{1,3})?\b",
+        r"(?i)(?<![a-z0-9])S0?(\d{1,2})(?:[\s._-]*E\d{1,3})?(?![a-z0-9])",
         r"(?i)\bSeason\s*0?(\d{1,2})\b",
         r"第\s*(\d{1,2})\s*季",
     ):
         seasons.extend(int(match.group(1)) for match in re.finditer(pattern, text))
+    numerals = "零一二三四五六七八九"
+    digit = f"[{numerals[1:]}]"
+    for match in re.finditer(rf"第\s*({digit}?十{digit}?|{digit})\s*季", text):
+        tens, unit, ones = match.group(1).partition("十")
+        if unit:
+            seasons.append(10 * numerals.index(tens or "一") + numerals.index(ones or "零"))
+        else:
+            seasons.append(numerals.index(tens))
     return sorted(set(seasons))
 
 

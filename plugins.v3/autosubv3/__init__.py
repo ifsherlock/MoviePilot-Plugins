@@ -57,7 +57,7 @@ class AutoSubv3(AutoSubv3CompatMixin, _PluginBase):
     # 主题色
     plugin_color = "#2C4F7E"
     # 插件版本
-    plugin_version = "4.0.4"
+    plugin_version = "4.0.5"
     # 插件作者
     plugin_author = "ifsherlock"
     # 作者主页
@@ -333,7 +333,7 @@ class AutoSubv3(AutoSubv3CompatMixin, _PluginBase):
             return
         if self._generation_mode == GenerationMode.FALLBACK.value or self._subtitlemanualupload_auto_transfer_enabled():
             return
-        for file_path in transfer_video_paths(event, settings.RMT_MEDIAEXT):
+        for file_path in transfer_video_paths(event, settings.RMT_MEDIAEXT, self._monitor_paths):
             with self._lock:
                 self.add_task(file_path, TaskSource.EVENT, trigger=TriggerType.EVENT.value)
 

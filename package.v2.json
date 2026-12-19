@@ -41,7 +41,7 @@
         "name": "海拉鲁字幕大师",
         "description": "海拉鲁字幕大师，脱胎自 ChineseSubFinder；支持手动上传字幕、ZIP/RAR/7Z，选择本地电影/剧集后自动匹配并按媒体文件名落盘；网盘挂载暂不保证完整可用性。",
         "labels": "字幕,ChineseSubFinder,媒体库,整理",
-        "version": "0.1.107",
+        "version": "0.1.108",
         "icon": "https://raw.githubusercontent.com/ifsherlock/MoviePilot-Plugins/main/icons/hyrule-subtitle-master.png",
         "author": "ifsherlock",
         "author_url": "https://github.com/ifsherlock",
@@ -50,6 +50,7 @@
         "v3": false,
         "release": true,
         "history": {
+            "v0.1.108": "优化 SubHD 搜索去重和同季补查。手动批量调轴遇到低可信结果时保留原轴，已有同名字幕和历史原文件跳过写入。内封字幕提取超时可改用音频，避免复用残缺缓存。",
             "v0.1.107": "新增 #36 自动写入时标记为 Emby 默认字幕的开关，默认关闭。每个视频只标记首选字幕，保留已有默认字幕。修复手动填写 chi.default 时分隔点被删除的问题。",
             "v0.1.106": "优化 #35 字幕内容去重。自动写入时，同一视频已有内容完全相同的外挂字幕就保留原文件和文件名，整季字幕按集跳过重复内容。",
             "v0.1.105": "优化 #29：复用 Emby 已存轨道识别内嵌字幕与中文 PGS，区分未探测和无字幕。新入库最多等到创建后 5 分钟补查一次，不消耗重试次数，修复目录变化引起的重复入队。",
@@ -162,7 +163,7 @@
         "name": "AI字幕生成(联动版)",
         "description": "自动生成字幕并翻译成中文，支持 faster-whisper 识别、字幕提取和大模型并发翻译，可联动字幕匹配功能。",
         "labels": "字幕,AI,翻译",
-        "version": "3.5.63",
+        "version": "3.5.64",
         "icon": "https://raw.githubusercontent.com/ifsherlock/MoviePilot-Plugins/main/icons/autosubtitles.jpeg",
         "author": "ifsherlock",
         "author_url": "https://github.com/ifsherlock",
@@ -171,6 +172,7 @@
         "v2": true,
         "v3": false,
         "history": {
+            "v3.5.64": "独立入库事件遵守监控目录，避免误处理其他媒体库。留空时入库事件不限目录，手动和字幕大师联动任务不受影响。",
             "v3.5.63": "修复 #15：Hugging Face 模型下载改为独立进程，代理不再污染 MoviePilot 主进程或其他插件；完整本地缓存直接使用，缺失文件才联网；保留失败重试、取消回收与错误脱敏。关闭选项不注入 MP 代理，仍继承容器网络环境。升级后请重启 MoviePilot 清除旧版残留代理。",
             "v3.5.62": "修复入库事件处理器参数和 EVENT 触发类型缺失；分离监控启动与事件提交，正确保留任务来源；验证禁用、后备模式、字幕插件接管和重复事件去重。",
             "v3.5.61": "修复 V2 依赖清单 UTF-8 BOM 导致 iso639 无法识别，并增加 V2/V3 依赖清单编码回归检查",

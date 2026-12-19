@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import types
+from unittest.mock import Mock
 
 import pytest
 
 from test_subtitlemanualupload_language_workflow import entry_for, serve_zip, workflow as workflow
+from test_subtitlemanualupload_online import FakeWebFetcher
 from test_subtitlemanualupload_output_policy import subtitle_pack
 from test_subtitlemanualupload_sup import sup_modules as sup_modules
 
@@ -75,6 +77,76 @@ def test_subhd_checks_detail_identity_and_retains_evidence(sup_modules):
     assert results[0].to_dict()["douban_id"] == "25749813"
     target["imdb_id"] = "tt9999999"
     assert provider._search_detail("25749813", [target], "test") == []
+
+
+def _series_targets(count=2):
+    return [dict(media_type="tv", title="嗜血法医：杀魔新生", original_title="Dexter: New Blood",
+                 year=2021, season=1, episode=ep) for ep in range(1, count + 1)]
+
+
+@pytest.mark.parametrize("season", ["S02", "Season 2", "第二季", "第十二季", "第 2 季"])
+def test_subhd_prefers_matching_season_and_never_supplements_from_another(sup_modules, season):
+    provider = sup_modules.load("online_subtitles.providers.subhd").SubHDProvider
+    search = f"""
+        <a href="/d/22222">Dexter: New Blood {season}</a>
+        <a href="/d/33333"><img alt="嗜血法医：杀魔新生 Dexter: New Blood"></a>
+        <a href="/d/11111">Dexter: New Blood</a>
+        <a href="/d/11111">嗜血法医：杀魔新生 第一季</a>
+        <a href="/a/season">Dexter: New Blood S01</a>
+    """
+    detail = """
+        <a href="/a/season">Dexter: New Blood S01</a>
+        <a href="/a/right">Dexter: New Blood S01E02</a>
+        <a href="/a/wrong">Dexter: New Blood S02E01</a>
+        <a href="/a/unknown">Dexter: New Blood</a>
+    """
+    targets = _series_targets()
+    keyword = "Dexter: New Blood S01"
+    assert provider._relevant_detail_candidates(search, keyword, targets) == ["11111", "33333"]
+    fetcher = FakeWebFetcher({"/search/": search, "/d/11111": detail})
+    results = provider(fetcher).search(keyword, targets, "batch")
+    assert [item.result_id for item in results] == ["season", "right"]
+    assert len(fetcher.requested) == 2 and fetcher.requested[-1].endswith("/d/11111")
+
+
+def test_subhd_duplicate_posters_and_rows_share_one_target_context(sup_modules, monkeypatch):
+    module = sup_modules.load("online_subtitles.providers.subhd")
+    build = Mock(wraps=module._build_target_match_context)
+    assess = Mock(wraps=module._assess_result_match)
+    monkeypatch.setattr(module, "_build_target_match_context", build)
+    monkeypatch.setattr(module, "_assess_result_match", assess)
+    search = '<a href="/d/12345"><img alt="Dexter: New Blood"></a>' * 80
+    search += '<a href="/a/all">Dexter: New Blood S01</a>' * 40
+    detail = ''.join(f'<a href="/a/ep{n}">Dexter: New Blood S01E0{n}</a>' for n in (1, 2, 3))
+    fetcher = FakeWebFetcher({"/search/": search, "/d/12345": detail})
+    targets = [{**t, "aliases": [f"Alias {i}" for i in range(40)]} for t in _series_targets(10)]
+    results = module.SubHDProvider(fetcher).search("Dexter: New Blood S01", targets, "batch")
+    assert [r.result_id for r in results] == ["all", "ep1", "ep2", "ep3"]
+    assert len(fetcher.requested) == 2
+    build.assert_called_once_with(targets)
+    assert assess.call_count == 5
+
+
+@pytest.mark.parametrize("label,count", [("S01E01", 1), ("S01", 5), ("S01", 41)])
+def test_subhd_exact_or_sufficient_results_skip_detail(sup_modules, label, count):
+    provider = sup_modules.load("online_subtitles.providers.subhd").SubHDProvider
+    search = '<a href="/d/12345">Dexter: New Blood</a>'
+    search += ''.join(f'<a href="/a/r{i}">Dexter: New Blood {label}</a>' for i in range(count))
+    fetcher = FakeWebFetcher({"/search/": search})
+    results = provider(fetcher).search("Dexter: New Blood S01E01", _series_targets(1), "episode")
+    assert len(results) == min(count, 40)
+    assert len(fetcher.requested) == 1
+
+
+def test_western_series_keywords_keep_original_and_chinese_titles(sup_modules):
+    builder = sup_modules.load("online_subtitles.keyword_builder")
+    media = dict(_series_targets()[0], original_language="en", translations=[
+        {"iso_639_1": "pt", "data": {"title": "Dexter: Sangue Novo"}},
+        {"iso_639_1": "ko", "data": {"title": "덱스터: 뉴 블러드"}},
+    ])
+    assert builder.build_search_keywords(media, _series_targets(), "batch") == [
+        "Dexter: New Blood S01", "嗜血法医：杀魔新生 S01",
+    ]
 
 
 def split_packages(workflow, episodes=(1,), include_pair=True):

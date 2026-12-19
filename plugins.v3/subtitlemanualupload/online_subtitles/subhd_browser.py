@@ -18,11 +18,11 @@ from app.sdk.config import settings
 from .shared import _looks_like_html_bytes
 
 _PROFILE_LOCK = Lock()
-_PAGE_TIMEOUT = 12_000
+_PAGE_TIMEOUT = 30_000
 _DOWNLOAD_LIMIT = 50 * 1024 * 1024
 _WECHAT_TIMEOUT = 300
 _WECHAT_STATUS_GRACE = 4.5
-_DOWNLOAD_TIMEOUT = 18
+_DOWNLOAD_TIMEOUT = 30
 _WECHAT_BOX = ".download-wechat"
 _WECHAT_CODE = ".download-wechat-code"
 _SUBMIT = ".download-submit"

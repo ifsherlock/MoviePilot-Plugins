@@ -320,7 +320,7 @@ function save() {
               label="监控路径（每行一个）"
               :rows="3"
               placeholder="/mnt/media/movies&#10;/downloads"
-              hint="目录变化时自动触发字幕生成"
+              hint="目录监控和独立入库事件只处理所选目录。留空时不启动目录监控，独立入库事件不限目录"
               persistent-hint
             />
           </VCol>

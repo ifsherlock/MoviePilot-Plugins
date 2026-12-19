@@ -15,6 +15,7 @@ import {
 
 const ONLINE_PROVIDER_TIMEOUT_MS = 25000
 const ONLINE_DOWNLOAD_TIMEOUT_MS = 35000
+const SUBHD_TIMEOUT_MS = 60000
 
 export function useOnlineSubtitles({
   pluginApi,
@@ -229,7 +230,7 @@ export function useOnlineSubtitles({
             provider,
             providers: [provider],
           }),
-          ONLINE_PROVIDER_TIMEOUT_MS,
+          provider === 'subhd' ? SUBHD_TIMEOUT_MS : ONLINE_PROVIDER_TIMEOUT_MS,
           `${providerName(provider)} 搜索超时，已保留其它字幕源结果。`,
         )
         if (searchSeq !== onlineSearchSeq) return
@@ -422,7 +423,7 @@ export function useOnlineSubtitles({
           ...onlinePayload(),
           results: selectedOnlineResults.value,
         }),
-        ONLINE_DOWNLOAD_TIMEOUT_MS,
+        selectedOnlineResults.value.some(item => item.provider === 'subhd') ? SUBHD_TIMEOUT_MS : ONLINE_DOWNLOAD_TIMEOUT_MS,
         '在线字幕源响应超时，已停止等待；可换一个结果重试，或打开手动链接下载后上传。',
       )
       if (downloadSeq !== onlineDownloadSeq) return

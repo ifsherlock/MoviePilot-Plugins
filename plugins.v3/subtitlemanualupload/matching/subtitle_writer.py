@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import re
 import shutil
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Tuple
 
 from .subtitle_language import is_chinese_language_suffix
 from .subtitle_formats import is_bitmap_subtitle, is_text_subtitle
@@ -18,6 +19,7 @@ TimelineCacheDir = Callable[[], Path]
 
 
 DEFAULT_MARKER = ".default"
+LOW_CONFIDENCE_CONFLICT = "调轴低可信，已跳过同名字幕"
 
 
 def _split_output_suffix(value: Any) -> Tuple[str, bool]:
@@ -226,6 +228,20 @@ def backup_subtitle_if_needed(subtitle_path: Path) -> Optional[Path]:
     return backup_path
 
 
+def _copy_if_absent(source: Path, destination: Path) -> bool:
+    try:
+        output = destination.open("xb")
+    except FileExistsError:
+        return False
+    try:
+        with output, source.open("rb") as stream:
+            shutil.copyfileobj(stream, output)
+    except OSError:
+        destination.unlink(missing_ok=True)
+        raise
+    return True
+
+
 def _same_subtitle_content(source: Path, existing: Path) -> bool:
     with source.open("rb") as left, existing.open("rb") as right:
         while True:
@@ -383,6 +399,17 @@ class SubtitleWriter:
                 self._logger.warning("[SubtitleManualUpload] 已有字幕内容比对失败: %s", exc)
         return False
 
+    def _report_uncertain_timeline(self, operation: Dict[str, Any], *, skip_reason: str = "") -> None:
+        result = operation["timeline_result"]
+        if skip_reason:
+            operation["timeline_skip_reason"] = skip_reason
+        message = skip_reason or "调轴低可信，已保留原始时间轴写入"
+        self._owner._set_timeline_task(operation, status="skipped", message=message, timeline_result=result)
+        self._logger.warning(
+            "[SubtitleManualUpload] %s target=%s result=%s",
+            message, operation["destination_name"], self._owner._timeline_rejection_message(result),
+        )
+
     def write_operations_to_disk(
         self,
         *,
@@ -393,6 +420,7 @@ class SubtitleWriter:
         force_low_confidence: bool = False,
         auto_targets: Optional[Dict[str, Dict[str, Any]]] = None,
         preserve_existing: bool = False,
+        low_confidence_action: Literal["reject", "keep_original", "skip"] = "reject",
     ) -> Tuple[List[Dict[str, Any]], int, int]:
         owner = self._owner
         fixed_dir = session_dir / "timeline_fixed"
@@ -405,6 +433,8 @@ class SubtitleWriter:
                         op["already_exists"] = True
             operations = [op for op in operations if not op.get("already_exists")]
         for operation in operations:
+            operation.pop("timeline_skip_reason", None)
+            operation.pop("keep_original", None)
             operation["write_source_path"] = operation["source_path"]
             if is_text_subtitle(operation["source_path"]):
                 encoded_path = encoded_dir / f"{operation['upload_info'].get('upload_id')}{operation['source_path'].suffix}"
@@ -479,6 +509,17 @@ class SubtitleWriter:
                         detail=f"智能调轴失败: {operation['upload_info'].get('source_name')} - {exc}",
                     ) from exc
                 if owner._timeline_result_blocks_auto_write(timeline_result):
+                    if not force_low_confidence and low_confidence_action in {"keep_original", "skip"}:
+                        # 风险标记也可能拦下已生成的调轴文件，保留编码转换后的原轴输入。
+                        operation["timeline_result"] = replace(timeline_result, applied=False)
+                        if low_confidence_action == "skip":
+                            self._report_uncertain_timeline(operation, skip_reason="调轴低可信，保留历史字幕原文件")
+                        elif operation["destination_path"].exists():
+                            self._report_uncertain_timeline(operation, skip_reason=LOW_CONFIDENCE_CONFLICT)
+                        else:
+                            operation["keep_original"] = True
+                            self.maybe_convert_operation_to_simplified(operation, simplified_dir)
+                        continue
                     rejection = owner._timeline_rejection_message(timeline_result)
                     if not force_low_confidence:
                         owner._set_timeline_task(
@@ -530,17 +571,30 @@ class SubtitleWriter:
                 return [], 0, 0
 
         written_results = []
+        touched_targets: Dict[str, Dict[str, Any]] = {}
         for operation in operations:
+            if operation.get("timeline_skip_reason"):
+                continue
             destination_path = operation["destination_path"]
-            temp_path = destination_path.with_name(f"{destination_path.name}.mp-uploading")
-            if temp_path.exists():
-                temp_path.unlink()
-
-            backup_path = backup_subtitle_if_needed(destination_path)
-            shutil.copyfile(operation["write_source_path"], temp_path)
-            temp_path.replace(destination_path)
             timeline_result = operation.get("timeline_result")
+            timeline = timeline_result.to_dict() if timeline_result else {"enabled": False}
+            if operation.get("keep_original"):
+                # 调轴期间也可能出现同名文件，落盘时只允许新建。
+                if not _copy_if_absent(operation["write_source_path"], destination_path):
+                    self._report_uncertain_timeline(operation, skip_reason=LOW_CONFIDENCE_CONFLICT)
+                    continue
+                backup_path = None
+                timeline["kept_original"] = True
+                self._report_uncertain_timeline(operation)
+            else:
+                temp_path = destination_path.with_name(f"{destination_path.name}.mp-uploading")
+                if temp_path.exists():
+                    temp_path.unlink()
+                backup_path = backup_subtitle_if_needed(destination_path)
+                shutil.copyfile(operation["write_source_path"], temp_path)
+                temp_path.replace(destination_path)
             entry = operation["target_entry"]
+            touched_targets[str(operation["video_path"])] = entry
             target = auto_targets[entry["id"]] if auto_targets is not None else owner._target_from_entry(entry)
             written_results.append(
                 {
@@ -551,15 +605,13 @@ class SubtitleWriter:
                     "output_path": str(destination_path),
                     "backup_path": str(backup_path) if backup_path else "",
                     "backup_available": bool(backup_path and backup_path.exists()),
-                    "timeline": timeline_result.to_dict() if timeline_result else {"enabled": False},
+                    "timeline": timeline,
                     "simplified": operation.get("simplified_result") or {"enabled": False, "converted": False},
                 }
             )
 
-        touched_targets: Dict[str, Dict[str, Any]] = {
-            str(operation["video_path"]): operation["target_entry"]
-            for operation in operations
-        }
+        if not written_results:
+            return [], 0, 0
         for video_path in (Path(path) for path in touched_targets):
             owner._remove_ext_marks(video_path)
             inventory = owner.services.subtitle_inventory()
@@ -617,18 +669,30 @@ class SubtitleWriter:
             fix_timeline,
         )
         operations = self.build_write_operations(items, upload_map, target_entries)
+        multiple_videos = len({op["video_path"] for op in operations}) > 1
         written_results, fixed_count, simplified_count = self.write_operations_to_disk(
             session_dir=session_dir,
             operations=operations,
             fix_timeline=fix_timeline,
             allow_risky_offset=allow_risky_offset,
+            low_confidence_action="keep_original" if multiple_videos else "reject",
         )
+        skipped = [
+            {"target_id": op["target_entry"]["id"], "output_name": op["destination_name"],
+             "reason": op["timeline_skip_reason"]}
+            for op in operations if op.get("timeline_skip_reason")
+        ]
 
         shutil.rmtree(session_dir, ignore_errors=True)
 
         message = f"已写入 {len(written_results)} 个字幕文件"
         if fix_timeline:
             message += f"，智能调轴 {fixed_count} 个"
+            kept = sum(1 for item in written_results if item["timeline"].get("kept_original"))
+            if kept:
+                message += f"，低可信保留原轴 {kept} 个"
+            if skipped:
+                message += f"，低可信跳过同名字幕 {len(skipped)} 个"
         if owner._traditional_to_simplified:
             message += f"，繁转简 {simplified_count} 个"
 
@@ -644,7 +708,7 @@ class SubtitleWriter:
             {
                 "count": len(written_results),
                 "written": written_results,
-                "skipped": locked_skipped,
+                "skipped": [*locked_skipped, *skipped],
             },
             message,
         )
@@ -685,13 +749,17 @@ class SubtitleWriter:
     ) -> None:
         owner = self._owner
         try:
-            self.write_operations_to_disk(
+            written, _, _ = self.write_operations_to_disk(
                 session_dir=session_dir,
                 operations=operations,
                 fix_timeline=True,
                 allow_risky_offset=allow_risky_offset,
+                low_confidence_action="skip" if len(operations) > 1 else "reject",
             )
-            self._logger.info("[SubtitleManualUpload] 匹配历史智能调轴完成 count=%s", len(operations))
+            self._logger.info(
+                "[SubtitleManualUpload] 匹配历史智能调轴完成 written=%s skipped=%s",
+                len(written), len(operations) - len(written),
+            )
         except Exception as exc:
             self._logger.error("[SubtitleManualUpload] 匹配历史智能调轴失败: %s", exc)
             timeline_tasks = owner.services.timeline_tasks()

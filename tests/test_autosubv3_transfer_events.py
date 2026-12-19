@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import types
@@ -131,3 +132,109 @@ def test_directory_monitor_uses_same_event_trigger_as_transfer_listener(event_pl
     task = next(iter(plugin._tasks.values()))
     assert task.source == module.TaskSource.EVENT
     assert task.trigger == "event"
+
+
+def _touch(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+    return str(path)
+
+
+def test_event_outside_monitor_whitelist_is_ignored(event_plugin, tmp_path):
+    _, plugin = event_plugin
+    allowed = tmp_path / "电视剧"
+    other = tmp_path / "动漫"
+    inside = _touch(allowed / "灵境行者 (2026)" / "Season 1" / "S01E14.mkv")
+    outside = _touch(other / "灵境行者 (2026)" / "Season 1" / "S01E14.mkv")
+    plugin._monitor_paths = [str(allowed)]
+
+    plugin.listen_transfer_complete(transfer_event([outside, inside]))
+
+    assert [task.video_file for task in plugin._tasks.values()] == [inside]
+    assert plugin._task_queue.qsize() == 1
+
+
+def test_whitelist_compares_path_components_not_string_prefix(event_plugin, tmp_path):
+    _, plugin = event_plugin
+    allowed = tmp_path / "电视剧"
+    sibling = tmp_path / "电视剧2"
+    sibling_file = _touch(sibling / "episode.mkv")
+    plugin._monitor_paths = [str(allowed)]
+
+    plugin.listen_transfer_complete(transfer_event([sibling_file]))
+
+    assert plugin._tasks == {}
+    assert plugin._task_queue.qsize() == 0
+
+
+def test_whitelist_accepts_multiple_roots_and_normalizes_config(event_plugin, tmp_path):
+    _, plugin = event_plugin
+    movies = tmp_path / "电影"
+    tv = tmp_path / "电视剧"
+    movie_file = _touch(movies / "movie.mkv")
+    tv_file = _touch(tv / "episode.mkv")
+    plugin._monitor_paths = [f"  {movies}{os.sep}  ", "", str(tv), "   "]
+
+    plugin.listen_transfer_complete(transfer_event([movie_file, tv_file]))
+
+    assert sorted(task.video_file for task in plugin._tasks.values()) == sorted([movie_file, tv_file])
+
+
+def test_empty_whitelist_keeps_event_behavior_unrestricted(event_plugin, tmp_path):
+    _, plugin = event_plugin
+    outside = _touch(tmp_path / "动漫" / "episode.mkv")
+    plugin._monitor_paths = []
+
+    plugin.listen_transfer_complete(transfer_event([outside]))
+
+    assert [task.video_file for task in plugin._tasks.values()] == [outside]
+
+
+def test_whitelist_rejects_dotdot_escape(event_plugin, tmp_path):
+    _, plugin = event_plugin
+    allowed = tmp_path / "电视剧"
+    other = tmp_path / "动漫"
+    allowed.mkdir()
+    _touch(other / "episode.mkv")
+    plugin._monitor_paths = [str(allowed)]
+
+    plugin.listen_transfer_complete(transfer_event([str(allowed / ".." / "动漫" / "episode.mkv")]))
+
+    assert plugin._tasks == {}
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="平台不支持符号链接")
+def test_whitelist_matches_symlinked_monitor_root(event_plugin, tmp_path):
+    _, plugin = event_plugin
+    real_root = tmp_path / "real" / "电视剧"
+    link_root = tmp_path / "links" / "电视剧"
+    real_file = _touch(real_root / "episode.mkv")
+    link_root.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        # Windows 普通账户可创建目录联接，无需符号链接特权。
+        import _winapi
+        _winapi.CreateJunction(str(real_root), str(link_root))
+    else:
+        link_root.symlink_to(real_root, target_is_directory=True)
+    plugin._monitor_paths = [str(link_root)]
+
+    plugin.listen_transfer_complete(transfer_event([real_file]))
+
+    assert [task.video_file for task in plugin._tasks.values()] == [real_file]
+    plugin._monitor_paths = [str(link_root.parent)]
+    linked_file = link_root / "other.mkv"
+    linked_file.touch()
+    plugin.listen_transfer_complete(transfer_event([str(linked_file)]))
+    assert [task.video_file for task in plugin._tasks.values()] == [real_file]
+
+
+def test_relative_monitor_root_does_not_restrict_manual_tasks(event_plugin, monkeypatch, tmp_path):
+    _, plugin = event_plugin
+    monkeypatch.chdir(tmp_path)
+    inside = _touch(tmp_path / "tv" / "episode.mkv")
+    outside = _touch(tmp_path / "film" / "movie.mkv")
+    plugin._monitor_paths = ["./tv"]
+    plugin.listen_transfer_complete(transfer_event([inside, outside]))
+    assert [task.video_file for task in plugin._tasks.values()] == [inside]
+    plugin._get_monitor_service().run_at_once([outside])
+    assert {task.video_file for task in plugin._tasks.values()} == {inside, outside}

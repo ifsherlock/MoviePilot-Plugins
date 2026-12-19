@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 
 
-def load_timeline_module():
+def load_timeline_module(generation="v2"):
     root = Path(__file__).resolve().parents[1]
-    package_dir = root / "plugins.v2" / "subtitlemanualupload" / "timeline"
+    package_dir = root / f"plugins.{generation}" / "subtitlemanualupload" / "timeline"
     module_path = package_dir / "timeline_fixer.py"
-    package_name = "subtitlemanualupload_timeline_fixer_testpkg"
+    package_name = f"subtitlemanualupload_{generation}_timeline_fixer_testpkg"
     module_name = f"{package_name}.timeline.timeline_fixer"
     for name in list(sys.modules):
         if name == package_name or name.startswith(f"{package_name}."):
@@ -87,6 +87,97 @@ def test_audio_extraction_timeout_scales_with_video_duration(monkeypatch, tmp_pa
     monkeypatch.setattr(module, "_probe_video_duration_seconds", lambda path: 0.0)
 
     assert module._audio_extraction_timeout_seconds(video) == module.AUDIO_EXTRACTION_MIN_TIMEOUT_SECONDS
+
+
+@pytest.mark.parametrize("generation", ["v2", "v3"])
+@pytest.mark.parametrize("failure", ["probe_timeout", "extraction_timeout", "bad_exit", "too_short", "invalid_content"])
+def test_embedded_failure_uses_audio_and_retries_without_partial_cache(generation, failure, monkeypatch, tmp_path):
+    np = pytest.importorskip("numpy")
+    pysubs2 = pytest.importorskip("pysubs2")
+    module = load_timeline_module(generation)
+    video = tmp_path / "Movie.mkv"
+    video.touch()
+    cache_dir = tmp_path / "timeline_cache"
+    old_cache = cache_dir / "embedded_subtitles" / f"{module._file_signature(video)}.0.2.srt"
+    output_cache = module._cached_embedded_subtitle_path(cache_dir, video, 2, 0)
+    srt = "\n".join(f"{i}\n00:00:0{i},000 --> 00:00:0{i},500\nDialogue {i}\n" for i in range(1, 5))
+    old_cache.parent.mkdir(parents=True)
+    old_cache.write_text(srt, encoding="utf-8")
+    streams = {"streams": [{"index": 2, "codec_name": "subrip"}, {"index": 3, "codec_name": "subrip"}]}
+    extracted_tracks = []
+
+    def run(cmd, *, timeout, **kwargs):
+        if "stream=index,codec_name" in cmd:
+            if failure == "probe_timeout":
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(streams))
+        if "format=duration" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "1800")
+        if "-map" in cmd:
+            extracted_tracks.append(cmd[cmd.index("-map") + 1])
+            assert timeout == 450
+            assert Path(cmd[-1]).parent != output_cache.parent
+            content = {"too_short": "short", "invalid_content": "broken" * 50}.get(failure, srt)
+            Path(cmd[-1]).write_text(content, encoding="utf-8")
+            if failure == "extraction_timeout":
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            return subprocess.CompletedProcess(cmd, 1 if failure == "bad_exit" else 0)
+        assert "s16le" in cmd
+        samples_per_half_second = module.FRAME_SAMPLES * module.SAMPLE_RATE // 2
+        pcm = b"\x00\x00" * samples_per_half_second + b"\x00\x20" * samples_per_half_second
+        return subprocess.CompletedProcess(cmd, 0, pcm, b"")
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+    values, base = module._build_base_vad(np, pysubs2, video, cache_dir=cache_dir, vad_mode="rms")
+    assert base == "audio:rms"
+    assert values.size >= module.SAMPLE_RATE
+    expected = {"probe_timeout": [], "extraction_timeout": ["0:2"]}
+    assert extracted_tracks == expected.get(failure, ["0:2", "0:3"])
+    assert list(old_cache.parent.iterdir()) == [old_cache]
+    assert all(item["kind"] != "embedded_subtitle" for item in module._read_cache_manifest(cache_dir)["items"].values())
+
+    failure = None
+    extracted_tracks.clear()
+    _, base = module._build_base_vad(np, pysubs2, video, cache_dir=cache_dir, vad_mode="rms")
+    assert base == "embedded:subrip"
+    assert extracted_tracks == ["0:2", "0:3"]
+    assert output_cache.read_text(encoding="utf-8") == srt
+
+    extracted_tracks.clear()
+    _, base = module._build_base_vad(np, pysubs2, video, cache_dir=cache_dir, vad_mode="rms")
+    assert base == "embedded:subrip"
+    assert extracted_tracks == []
+
+    # 无法解析的已有缓存需要重新提取。
+    output_cache.write_bytes(b"invalid" * 60)
+    _, base = module._build_base_vad(np, pysubs2, video, cache_dir=cache_dir, vad_mode="rms")
+    assert extracted_tracks == ["0:2"]
+    assert output_cache.read_text(encoding="utf-8") == srt
+    extracted_tracks.clear()
+
+    # 第一轨中断后仍能用第二轨完整的缓存。
+    failure = "extraction_timeout"
+    output_cache.unlink()
+    _, base = module._build_base_vad(np, pysubs2, video, cache_dir=cache_dir, vad_mode="rms")
+    assert base == "embedded:subrip"
+    assert extracted_tracks == ["0:2"]
+    assert not output_cache.exists()
+
+
+@pytest.mark.parametrize("generation", ["v2", "v3"])
+def test_embedded_version_invalidates_results_but_reuses_audio(generation, monkeypatch, tmp_path):
+    module = load_timeline_module(generation)
+    cache = sys.modules[f"{module.__package__}.timeline_cache"]
+    video, sub = tmp_path / "movie.mkv", tmp_path / "movie.srt"
+    video.touch()
+    sub.touch()
+    options = dict(video_path=video, subtitle_path=sub, max_offset_seconds=120,
+                   min_offset_seconds=0.2, vad_mode="rms", allow_risky_offset=False)
+    result_key = module._timeline_result_cache_key(**options)
+    audio = module._cached_audio_pcm_path(tmp_path, video)
+    monkeypatch.setattr(cache, "EMBEDDED_REFERENCE_CACHE_VERSION", "previous")
+    assert result_key != module._timeline_result_cache_key(**options)
+    assert audio == module._cached_audio_pcm_path(tmp_path, video)
 
 
 def test_vad_io_helpers_are_reexported_from_timeline_fixer():
