@@ -17,13 +17,24 @@ SessionLoader = Callable[[str], Tuple[Path, Dict[str, Any]]]
 TimelineCacheDir = Callable[[], Path]
 
 
+DEFAULT_MARKER = ".default"
+
+
+def _split_output_suffix(value: Any) -> Tuple[str, bool]:
+    # Emby flags are filename components, never part of a language code.
+    suffix = str(value or "").strip().lower()
+    language = re.sub(r"(?:[.]default)+$", "", suffix)
+    return language, language != suffix
+
+
 def normalize_output_language_suffix(value: Any, normalize_language_suffix: NormalizeLanguageSuffix) -> str:
-    normalized = normalize_language_suffix(value)
+    language, is_default = _split_output_suffix(value)
+    normalized = normalize_language_suffix(language)
     # Language matching treats chs as chi, but an explicit filename choice must survive.
-    tokens = re.split(r"[&+/,]+", str(value or "").strip().lower())
+    tokens = re.split(r"[&+/,]+", language)
     if any(token.strip() == "chs" for token in tokens):
-        return "&".join("chs" if part == "chi" else part for part in normalized.split("&"))
-    return normalized
+        normalized = "&".join("chs" if part == "chi" else part for part in normalized.split("&"))
+    return normalized + DEFAULT_MARKER if is_default else normalized
 
 
 def build_destination_name(
@@ -74,18 +85,15 @@ def expand_vobsub_items(
             raise http_exception(status_code=400, detail=f"VobSub 配对文件无效: {companion.get('source_name')}")
         selected = [entry for entry in expanded if entry.get("upload_id") == companion["upload_id"]]
         if selected:
-            if any(
-                entry.get("target_id") != item.get("target_id")
-                or normalize_language_suffix(entry.get("language_suffix")) != normalize_language_suffix(item.get("language_suffix"))
-                for entry in selected
-            ):
+            suffixes = [_split_output_suffix(entry.get("language_suffix")) for entry in [item, *selected]]
+            languages = {normalize_language_suffix(language) for language, _ in suffixes}
+            if len(languages) != 1 or any(entry.get("target_id") != item.get("target_id") for entry in selected):
                 raise http_exception(status_code=400, detail="VobSub 的 IDX/SUB 必须匹配同一目标和语言")
-            # Alias-equivalent tracks still need identical output stems; honor explicit chs on either half.
-            suffixes = [
-                normalize_output_language_suffix(entry.get("language_suffix"), normalize_language_suffix)
-                for entry in [item, *selected]
-            ]
-            pair_suffix = next((suffix for suffix in suffixes if "chs" in suffix.split("&")), suffixes[0])
+            # Both halves share explicit chs and default choices, even if only one was edited.
+            outputs = [normalize_output_language_suffix(lang, normalize_language_suffix) for lang, _ in suffixes]
+            pair_suffix = next((lang for lang in outputs if "chs" in lang.split("&")), outputs[0])
+            if any(is_default for _, is_default in suffixes):
+                pair_suffix += DEFAULT_MARKER
             for entry in [item, *selected]:
                 entry["language_suffix"] = pair_suffix
             continue
@@ -156,7 +164,7 @@ def build_write_operations(
                 "target_entry": target_entry,
                 "video_path": video_path,
                 "source_path": source_path,
-                "language_suffix": item_suffix,
+                "language_suffix": item_suffix.removesuffix(DEFAULT_MARKER),
                 "destination_name": destination_name,
                 "destination_path": video_path.parent / destination_name,
             }
@@ -236,6 +244,19 @@ def _auto_write_groups(operations: List[Dict[str, Any]]) -> Iterable[List[Dict[s
         key = path.with_suffix("") if path.suffix.lower() in {".idx", ".sub"} else path
         groups.setdefault((operation["target_entry"]["id"], key), []).append(operation)
     return groups.values()
+
+
+def _mark_default_if_missing(group: List[Dict[str, Any]], subtitles: List[Dict[str, Any]]) -> None:
+    # Keep the user's existing choice. A paired IDX/SUB counts as one track.
+    existing = (Path(item.get("path") or item.get("name") or "") for item in subtitles)
+    if any(path.stem.lower().endswith(DEFAULT_MARKER) for path in existing):
+        return
+    for op in group:
+        path = op["destination_path"]
+        if not path.stem.lower().endswith(DEFAULT_MARKER):
+            path = path.with_suffix(DEFAULT_MARKER + path.suffix)
+            op["destination_path"] = path
+            op["destination_name"] = path.name
 
 
 class SubtitleWriter:
@@ -488,11 +509,22 @@ class SubtitleWriter:
 
         # Compare the actual output after encoding, timeline adjustment and conversion.
         if auto_targets is not None:
+            mark_default = getattr(owner, "_auto_default_subtitle", False)
+            seen_targets = set()
             for group in _auto_write_groups(operations):
-                target = auto_targets[group[0]["target_entry"]["id"]]
-                if self._already_present(group, target.get("subtitles") or []):
+                target_id = group[0]["target_entry"]["id"]
+                subtitles = auto_targets[target_id].get("subtitles") or []
+                if self._already_present(group, subtitles):
                     for op in group:
                         op["already_exists"] = True
+                    continue
+                if mark_default and target_id not in seen_targets:
+                    seen_targets.add(target_id)
+                    _mark_default_if_missing(group, subtitles)
+                    # The marked name may already exist even if the inventory snapshot is stale.
+                    if preserve_existing and any(op["destination_path"].exists() for op in group):
+                        for op in group:
+                            op["already_exists"] = True
             operations = [op for op in operations if not op.get("already_exists")]
             if not operations:
                 return [], 0, 0

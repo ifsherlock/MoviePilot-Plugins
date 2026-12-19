@@ -34,9 +34,10 @@ def enable_conversion(workflow):
 
 
 @pytest.mark.parametrize("source", ["upload", "online"])
-@pytest.mark.parametrize("suffix", ["chs", "chs&eng", "chs&jp", "chi&eng"])
+@pytest.mark.parametrize("suffix", ["chs", "chs&eng", "chs&jp", "chi&eng", "chi.default", "chs&eng.default"])
 def test_explicit_suffix_survives_session_apply_and_conversion(workflow, tmp_path, source, suffix):
     enable_conversion(workflow)
+    workflow.owner._auto_default_subtitle = True
     entry = entry_for(tmp_path)
     session_id = "manual-session"
     session_dir = workflow.upload.get_session_root() / session_id

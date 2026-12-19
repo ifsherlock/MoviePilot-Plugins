@@ -27,6 +27,7 @@ const localConfig = ref({
   online_providers: [...defaultOnlineProviderIds],
   online_use_proxy: false,
   traditional_to_simplified: false,
+  auto_default_subtitle: false,
   emby_refresh_after_subtitle_write: false,
   auto_search_on_transfer: false,
   auto_transfer_retry_enabled: false,
@@ -246,6 +247,7 @@ function normalizeConfig(input) {
     online_use_proxy: Boolean(input?.online_use_proxy),
     online_proxy_migrated: true,
     traditional_to_simplified: Boolean(input?.traditional_to_simplified),
+    auto_default_subtitle: input?.auto_default_subtitle === true,
     emby_refresh_after_subtitle_write: Boolean(input?.emby_refresh_after_subtitle_write),
     auto_search_on_transfer: Boolean(input?.auto_search_on_transfer),
     auto_transfer_retry_enabled: Boolean(input?.auto_transfer_retry_enabled),
@@ -379,6 +381,13 @@ onMounted(() => {
               label="写入前繁体转简体"
               color="success"
               hide-details
+            />
+            <VSwitch
+              v-model="localConfig.auto_default_subtitle"
+              label="自动写入时标记为 Emby 默认字幕"
+              color="info"
+              hint="每个视频只标记首选字幕，如 片名.chi.default.srt。已有默认字幕时保留原选择，手动入库仍按自定义后缀。"
+              persistent-hint
             />
             <VSwitch
               v-model="localConfig.emby_refresh_after_subtitle_write"
