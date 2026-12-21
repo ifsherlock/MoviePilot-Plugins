@@ -40,7 +40,7 @@
         "name": "海拉鲁字幕大师",
         "description": "海拉鲁字幕大师，脱胎自 ChineseSubFinder；支持手动上传字幕、ZIP/RAR/7Z，选择本地电影/剧集后自动匹配并按媒体文件名落盘；网盘挂载暂不保证完整可用性。",
         "labels": "字幕,ChineseSubFinder,媒体库,整理",
-        "version": "0.1.108",
+        "version": "0.1.109",
         "icon": "https://raw.githubusercontent.com/ifsherlock/MoviePilot-Plugins/main/icons/hyrule-subtitle-master.png",
         "author": "ifsherlock",
         "author_url": "https://github.com/ifsherlock",
@@ -49,6 +49,7 @@
         "v3": false,
         "release": true,
         "history": {
+            "v0.1.109": "确认 SubHD 默认入口为 https://subhd.tv，新安装或未配置站点地址时使用该入口，保留已保存的自定义地址。",
             "v0.1.108": "优化 SubHD 搜索去重和同季补查。手动批量调轴遇到低可信结果时保留原轴，已有同名字幕和历史原文件跳过写入。内封字幕提取超时可改用音频，避免复用残缺缓存。",
             "v0.1.107": "新增 #36 自动写入时标记为 Emby 默认字幕的开关，默认关闭。每个视频只标记首选字幕，保留已有默认字幕。修复手动填写 chi.default 时分隔点被删除的问题。",
             "v0.1.106": "优化 #35 字幕内容去重。自动写入时，同一视频已有内容完全相同的外挂字幕就保留原文件和文件名，整季字幕按集跳过重复内容。",
