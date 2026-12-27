@@ -40,6 +40,7 @@ const localConfig = ref({
   auto_subtitle_language_priority: ['chi&eng', 'chi&jp', 'chi&kr', 'other_bilingual', 'chi', 'cht', 'eng'],
   auto_subtitle_language_strict: false,
   auto_subtitle_language_fallback: false,
+  auto_merge_chinese_english: false,
   auto_subtitle_format_priority: ['.ass', '.srt', '.ssa', '.vtt'],
   auto_ass_to_srt_for_ai: true,
   timeline_max_offset_seconds: 120,
@@ -252,6 +253,7 @@ function normalizeConfig(input) {
     auto_subtitle_language_priority: normalizeLanguages(input?.auto_subtitle_language_priority),
     auto_subtitle_language_strict: Boolean(input?.auto_subtitle_language_strict),
     auto_subtitle_language_fallback: Boolean(input?.auto_subtitle_language_fallback),
+    auto_merge_chinese_english: Boolean(input?.auto_merge_chinese_english),
     auto_subtitle_format_priority: normalizeList(
       input?.auto_subtitle_format_priority,
       autoFormatItems.map(item => item.value),
@@ -285,6 +287,10 @@ function saveConfig() {
   const normalized = normalizeConfig(localConfig.value)
   if (normalized.auto_subtitle_language_strict && !normalized.auto_subtitle_language_priority.length) {
     configError.value = '仅接受所选语言时，请至少选择一种语言。'
+    return
+  }
+  if (normalized.auto_merge_chinese_english && !normalized.auto_subtitle_language_priority.includes('chi&eng')) {
+    configError.value = '自动合成分开的中英字幕时，请在语言优先级中选择中英双语。'
     return
   }
   if (!Number.isInteger(normalized.auto_transfer_retry_interval_hours)
@@ -546,6 +552,13 @@ onMounted(() => {
               label="允许所选单语保底"
               color="info"
               hint="默认关闭。须同时勾选双语和单语；开启后按所选顺序比较候选包，双语缺失时允许所选单语保底，严格模式也适用。"
+              persistent-hint
+            />
+            <VSwitch
+              v-model="localConfig.auto_merge_chinese_english"
+              label="自动合成分开的中英字幕"
+              color="info"
+              hint="默认关闭。找不到现成中英双语时，自动分别匹配中文和英文字幕，按时间重叠合成一份 chi&eng。只处理同一集的文字字幕，优先语言中需选择中英双语。"
               persistent-hint
             />
             <MultiSelect

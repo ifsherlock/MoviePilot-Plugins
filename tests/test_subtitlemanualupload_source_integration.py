@@ -103,6 +103,47 @@ def test_online_srt_retains_valid_cues_and_encoding(modules, tmp_path, encoding)
     assert Path(files[0]['stored_path']).read_bytes() == content
 
 
+@pytest.fixture
+def inconclusive_detector(monkeypatch):
+    import charset_normalizer
+
+    monkeypatch.setattr(charset_normalizer, 'from_bytes', lambda *args, **kwargs: types.SimpleNamespace(best=lambda: None))
+
+
+@pytest.mark.parametrize('encoding', ['gbk', 'gb18030', 'big5'])
+def test_online_legacy_chinese_subtitle_survives_inconclusive_detection(modules, tmp_path, encoding, inconclusive_detector):
+    dialogue = {'gbk': '你好，世界！', 'gb18030': '一家人𠀀在一起。', 'big5': '這是我們的家。'}[encoding]
+    text = '1\n00:00:01,000 --> 00:00:02,000\n' + dialogue * 10 + '\n'
+    raw = text.encode(encoding)
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w') as archive:
+        archive.writestr('movie.srt', raw)
+    item, = session(modules, tmp_path).extract_online_subtitle_files('movie.zip', stream.getvalue(), tmp_path)
+    source = Path(item['stored_path'])
+    language = modules('matching.subtitle_language')
+    assert language.detect_language_profile('movie.srt', source.read_bytes(), {'.srt'})['suffix'] == 'chi'
+    output = tmp_path / 'out.srt'
+    modules('matching.subtitle_encoding').normalize_subtitle_encoding(source, output)
+    assert output.read_bytes() == text.encode('utf-8')
+    assert source.read_bytes() == raw
+
+
+@pytest.mark.parametrize('encoding,dialogue', [
+    ('gb18030', '（掌聲）「你好！」'), ('big5', '（掌聲）「你好！」'), ('shift_jis', '日本語の字幕です。'),
+])
+def test_punctuation_heavy_dialogue_is_not_discarded(modules, tmp_path, encoding, dialogue):
+    text = '1\n00:00:01,000 --> 00:00:02,000\n' + dialogue * 10 + '\n'
+    item, = session(modules, tmp_path).extract_online_subtitle_files('movie.srt', text.encode(encoding), tmp_path)
+    raw = Path(item['stored_path']).read_bytes()
+    assert modules('matching.subtitle_language').decode_preview_bytes(raw) == text
+
+
+def test_unrecognizable_dialogue_still_fails_online_validation(modules, tmp_path, inconclusive_detector):
+    raw = b'1\n00:00:01,000 --> 00:00:02,000\n' + '中文'.encode('gbk') + b'\x81'
+    with pytest.raises(ValueError, match='无法可靠识别字幕编码'):
+        session(modules, tmp_path).extract_online_subtitle_files('movie.srt', raw, tmp_path)
+
+
 def test_webpage_sniffing_preserves_sami_and_distinguishes_result_ids(modules):
     shared = modules('online_subtitles.shared')
     assert shared._looks_like_html_bytes(b'<html><title>Error</title></html>', 'wrong.srt')

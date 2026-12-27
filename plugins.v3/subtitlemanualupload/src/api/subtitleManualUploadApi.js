@@ -92,5 +92,8 @@ export function createSubtitleManualUploadApi(api, pluginBase) {
     applyUpload(payload) {
       return post('/apply_upload', payload)
     },
+    mergeBilingualSubtitles(payload) {
+      return post('/merge_bilingual_subtitles', payload)
+    },
   }
 }

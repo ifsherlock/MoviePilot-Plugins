@@ -23,6 +23,13 @@ defineProps({
   files: { type: Array, default: () => [] },
   preview: { type: Object, default: null },
   batchLanguageSuffix: { type: String, default: '' },
+  mergingBilingual: { type: Boolean, default: false },
+  canMergeBilingual: { type: Boolean, default: false },
+  mergeChineseUploadId: { type: String, default: '' },
+  mergeEnglishUploadId: { type: String, default: '' },
+  mergeOutputFormat: { type: String, default: '.srt' },
+  mergeableChineseItems: { type: Array, default: () => [] },
+  mergeableEnglishItems: { type: Array, default: () => [] },
   targetSelectItems: { type: Array, default: () => [] },
   uploadTargets: { type: Array, default: () => [] },
   fixTimeline: { type: Boolean, default: false },
@@ -46,6 +53,10 @@ const emit = defineEmits([
   'toggle-preview-item',
   'update-preview-target',
   'update-language-suffix',
+  'update-merge-chinese',
+  'update-merge-english',
+  'update-merge-format',
+  'merge-bilingual',
 ])
 
 const fileInputRef = ref(null)
@@ -225,6 +236,51 @@ function onPickFiles(event) {
               </VBtn>
             </div>
           </div>
+          <div class="bilingual-merge">
+            <div class="bilingual-merge-title">
+              <strong>合成中英双语字幕</strong>
+              <span>按两份字幕的时间重叠配对，未配对的字幕也会保留。</span>
+            </div>
+            <VSelect
+              :mobile-layout="false"
+              :model-value="mergeChineseUploadId"
+              :items="mergeableChineseItems"
+              label="中文字幕"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              @update:model-value="$emit('update-merge-chinese', $event)"
+            />
+            <VSelect
+              :mobile-layout="false"
+              :model-value="mergeEnglishUploadId"
+              :items="mergeableEnglishItems"
+              label="英文字幕"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              @update:model-value="$emit('update-merge-english', $event)"
+            />
+            <VSelect
+              :mobile-layout="false"
+              :model-value="mergeOutputFormat"
+              :items="[{ title: 'SRT（通用）', value: '.srt' }, { title: 'ASS（独立样式）', value: '.ass' }]"
+              label="输出格式"
+              variant="outlined"
+              density="comfortable"
+              hide-details
+              @update:model-value="$emit('update-merge-format', $event)"
+            />
+            <VBtn
+              color="primary"
+              variant="tonal"
+              :disabled="!canMergeBilingual"
+              :loading="mergingBilingual"
+              @click="$emit('merge-bilingual')"
+            >
+              生成双语字幕
+            </VBtn>
+          </div>
           <div
             v-for="item in preview.items"
             :key="item.upload_id"
@@ -295,6 +351,43 @@ function onPickFiles(event) {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.bilingual-merge {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) 150px auto;
+  align-items: end;
+  gap: 10px;
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid rgba(var(--v-theme-primary), 0.2);
+  border-radius: 14px;
+  background: rgba(var(--v-theme-primary), 0.04);
+}
+
+.bilingual-merge-title {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.bilingual-merge-title span {
+  color: var(--smu-text-muted);
+  font-size: 0.82rem;
+}
+
+@media (max-width: 700px) {
+  .bilingual-merge {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .bilingual-merge-title,
+  .bilingual-merge > :nth-child(4),
+  .bilingual-merge > :nth-child(5) {
+    grid-column: 1 / -1;
+  }
 }
 
 .target-option,

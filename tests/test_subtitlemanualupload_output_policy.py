@@ -11,6 +11,19 @@ from test_subtitlemanualupload_language_workflow import entry_for, serve_zip, wo
 from test_subtitlemanualupload_sup import IDX_CONTENT, SUP_CONTENT, VOBSUB_CONTENT, StubHttpException, sup_modules  # noqa: F401
 
 
+def expected_output_suffix(suffix):
+    normalized = suffix.lower().removesuffix(".default")
+    default = ".default" if suffix.lower().endswith(".default") else ""
+    normalized = normalized.replace("chs&", "chi&")
+    labels = {
+        "chi&eng": "中英双语.zh-CN",
+        "chi&jp": "中日双语.zh-CN",
+        "chi&kr": "中韩双语.zh-CN",
+        "cht&eng": "中英双语.zh-TW",
+    }
+    return f"{labels.get(normalized, normalized)}{default}"
+
+
 def subtitle_pack(names):
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as archive:
@@ -53,7 +66,7 @@ def test_explicit_suffix_survives_session_apply_and_conversion(workflow, tmp_pat
     preview_name = writer.build_destination_name(entry, item)
     result, _ = writer.apply_upload_session(session_id=session_id, items=[item], locked_skipped=[])
 
-    expected = f"Show.S01E01.{suffix}.srt"
+    expected = f"Show.S01E01.{expected_output_suffix(suffix)}.srt"
     assert preview_name == expected
     assert result["count"] == 1
     assert result["written"][0]["output_name"] == expected
@@ -78,7 +91,11 @@ def test_chinese_all_selects_one_format_per_output_language(workflow, tmp_path, 
     result = workflow.processor.process_entry(entry_for(tmp_path))
 
     expected_scripts = ["chi"] if simplify else scripts
-    expected = {f"Show.S01E01.{script}{pair}.ass" for script in expected_scripts for pair in ("", "&eng")}
+    expected = {
+        f"Show.S01E01.{expected_output_suffix(f'{script}{pair}')}.ass"
+        for script in expected_scripts
+        for pair in ("", "&eng")
+    }
     assert result["status"] == "written", result
     assert {path.name for path in tmp_path.glob("*.ass")} == expected
     assert list(tmp_path.glob("*.srt")) == []
@@ -96,7 +113,7 @@ def test_simplified_source_precedes_converted_bilingual_format(workflow, tmp_pat
 
     assert result["status"] == "written", result
     assert list(tmp_path.glob("*.ass")) == []
-    assert [path.name for path in tmp_path.glob("*.srt")] == ["Show.S01E01.chi&eng.srt"]
+    assert [path.name for path in tmp_path.glob("*.srt")] == ["Show.S01E01.中英双语.zh-CN.srt"]
 
 
 def test_issue20_four_bilingual_variants_become_one(workflow, tmp_path):
@@ -110,7 +127,7 @@ def test_issue20_four_bilingual_variants_become_one(workflow, tmp_path):
     result = workflow.processor.process_entry(entry_for(tmp_path))
 
     assert result["status"] == "written", result
-    assert [path.name for path in tmp_path.glob("*.ass")] == ["Show.S01E01.chi&eng.ass"]
+    assert [path.name for path in tmp_path.glob("*.ass")] == ["Show.S01E01.中英双语.zh-CN.ass"]
     assert list(tmp_path.glob("*.srt")) == []
 
 
@@ -126,7 +143,7 @@ def test_multi_mode_requires_bilingual_separately_for_each_episode(workflow, tmp
     assert result["status"] == "written", result
     assert result["coverage_complete"] is False
     assert result["missing_target_ids"] == ["e2"]
-    assert {path.name for path in tmp_path.glob("*.srt")} == {"Show.S01E01.chi&eng.srt", "Show.S01E01.chi.srt"}
+    assert {path.name for path in tmp_path.glob("*.srt")} == {"Show.S01E01.中英双语.zh-CN.srt", "Show.S01E01.chi.srt"}
     workflow.ai.assert_not_called()
 
 
@@ -137,8 +154,8 @@ def test_all_mode_retains_explicit_format_variants(workflow, tmp_path):
     result = workflow.processor.process_entry(entry_for(tmp_path))
 
     assert result["status"] == "written", result
-    assert (tmp_path / "Show.S01E01.chi&eng.ass").is_file()
-    assert (tmp_path / "Show.S01E01.chi&eng.srt").is_file()
+    assert (tmp_path / "Show.S01E01.中英双语.zh-CN.ass").is_file()
+    assert (tmp_path / "Show.S01E01.中英双语.zh-CN.srt").is_file()
 
 
 def test_chinese_all_respects_format_preference(workflow, tmp_path):
@@ -150,7 +167,7 @@ def test_chinese_all_respects_format_preference(workflow, tmp_path):
 
     assert result["status"] == "written", result
     assert list(tmp_path.glob("*.ass")) == []
-    assert (tmp_path / "Show.S01E01.chi&eng.srt").is_file()
+    assert (tmp_path / "Show.S01E01.中英双语.zh-CN.srt").is_file()
 
 
 @pytest.mark.parametrize("files", [{"sup": SUP_CONTENT}, {"idx": IDX_CONTENT, "sub": VOBSUB_CONTENT}])
@@ -167,8 +184,8 @@ def test_chinese_all_does_not_relabel_bitmap_or_drop_vobsub_pair(workflow, tmp_p
 
     assert result["status"] == "written", result
     for ext, content in files.items():
-        assert (tmp_path / f"Show.S01E01.cht&eng.{ext}").read_bytes() == content
-        assert not (tmp_path / f"Show.S01E01.chi&eng.{ext}").exists()
+        assert (tmp_path / f"Show.S01E01.中英双语.zh-TW.{ext}").read_bytes() == content
+        assert not (tmp_path / f"Show.S01E01.中英双语.zh-CN.{ext}").exists()
     workflow.ai.assert_not_called()
 
 

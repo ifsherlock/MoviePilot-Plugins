@@ -1,11 +1,27 @@
 from __future__ import annotations
 
 import codecs
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Tuple
 
 from .subtitle_formats import is_text_subtitle
+
+
+def _decode_chinese_subtitle(raw: bytes) -> Tuple[str, str]:
+    # Punctuation-heavy dialogue can exceed the detector's noise threshold.
+    # GB18030 also decodes many Big5 byte pairs as private-use characters.
+    for encoding in ("gb18030", "big5"):
+        try:
+            text = raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        if re.search(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f\ue000-\uf8ff\ufffd]", text):
+            continue
+        if re.search(r"[\u3400-\u9fff]", text) and text.encode(encoding) == raw:
+            return text, encoding
+    raise ValueError("无法可靠识别字幕编码，请将文字字幕转换为 UTF-8 后重试")
 
 
 def decode_subtitle_bytes(raw: bytes) -> Tuple[str, str]:
@@ -39,7 +55,12 @@ def decode_subtitle_bytes(raw: bytes) -> Tuple[str, str]:
             raise ValueError(f"字幕编码声明无效或与内容不符: {declared}") from exc
     match = from_bytes(raw, cp_isolation=["gb18030", "big5", "cp1252", "cp1251", "shift_jis", "euc_kr"]).best()
     if match is None or match.percent_chaos > 20:
-        raise ValueError("无法可靠识别字幕编码，请将文字字幕转换为 UTF-8 后重试")
+        return _decode_chinese_subtitle(raw)
+    # Older detectors can mistake Chinese punctuation for half-width kana.
+    if match.encoding == "shift_jis" and not match.percent_coherence:
+        chinese = from_bytes(raw, cp_isolation=["gb18030", "big5"], threshold=0.6).best()
+        if chinese and chinese.percent_coherence >= 30:
+            match = chinese
     text = raw.decode(match.encoding)
     if text.encode(match.encoding) != raw:
         raise ValueError("字幕编码转换无法保持全部原始字符")

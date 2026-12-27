@@ -1,6 +1,6 @@
 import { importShared } from './__federation_fn_import-JrT3xvdd.js';
-import { _ as _export_sfc } from './__federation_expose_Config-QKXZRFi0.js';
-import AppPage from './__federation_expose_AppPage-B92hs61W.js';
+import { _ as _export_sfc } from './__federation_expose_Config-E-4Ha-MN.js';
+import AppPage from './__federation_expose_AppPage-DzJPEQOr.js';
 
 const {createElementVNode:_createElementVNode,resolveComponent:_resolveComponent,createVNode:_createVNode,mergeProps:_mergeProps,withCtx:_withCtx,openBlock:_openBlock,createBlock:_createBlock,createCommentVNode:_createCommentVNode,createElementBlock:_createElementBlock} = await importShared('vue');
 
@@ -51,7 +51,10 @@ return (_ctx, _cache) => {
       class: "sticky-toolbar"
     }, {
       default: _withCtx(() => [
-        _cache[3] || (_cache[3] = _createElementVNode("div", { class: "text-h6 ms-3" }, "海拉鲁字幕大师", -1)),
+        _cache[3] || (_cache[3] = _createElementVNode("div", {
+          class: "smu-title text-h6 ms-3 text-truncate",
+          title: "海拉鲁字幕大师"
+        }, "海拉鲁字幕大师", -1)),
         _createVNode(_component_VSpacer),
         (props.show_switch)
           ? (_openBlock(), _createBlock(_component_VTooltip, {
@@ -72,12 +75,14 @@ return (_ctx, _cache) => {
           : _createCommentVNode("", true),
         _createVNode(_component_VBtn, {
           icon: "mdi-refresh",
+          "aria-label": "刷新",
           variant: "text",
           loading: pageRef.value?.loading || pageRef.value?.refreshing,
           onClick: _cache[1] || (_cache[1] = $event => (pageRef.value?.loadStatus()))
         }, null, 8, ["loading"]),
         _createVNode(_component_VBtn, {
           icon: "mdi-close",
+          "aria-label": "关闭",
           variant: "text",
           onClick: _cache[2] || (_cache[2] = $event => (emit('close')))
         })
@@ -98,6 +103,6 @@ return (_ctx, _cache) => {
 }
 
 };
-const Page = /*#__PURE__*/_export_sfc(_sfc_main, [['__scopeId',"data-v-16b4ebf1"]]);
+const Page = /*#__PURE__*/_export_sfc(_sfc_main, [['__scopeId',"data-v-02b6dee4"]]);
 
 export { Page as default };

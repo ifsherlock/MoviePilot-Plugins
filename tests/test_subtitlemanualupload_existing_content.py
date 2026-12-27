@@ -63,11 +63,11 @@ def test_season_only_writes_changed_episode_and_checks_size_first(workflow, tmp_
     assert result["status"] == "written" and result["written_count"] == 1
     assert result["skipped_target_ids"] == ["e1"]
     assert list(result["written_by_target"]) == ["e2"]
-    assert result["written_by_target"]["e2"]["output_name"] == "Show.S01E02.chi&eng.srt"
+    assert result["written_by_target"]["e2"]["output_name"] == "Show.S01E02.中英双语.zh-CN.srt"
     assert result["coverage_complete"] and result["completed_count"] == 2
     assert result["missing_target_ids"] == []
-    assert not (tmp_path / "Show.S01E01.chi&eng.srt").exists()
-    assert (tmp_path / "Show.S01E02.chi&eng.srt").read_bytes() == TEXT
+    assert not (tmp_path / "Show.S01E01.中英双语.zh-CN.srt").exists()
+    assert (tmp_path / "Show.S01E02.中英双语.zh-CN.srt").read_bytes() == TEXT
     refresh.assert_called_once_with([entries[1]])
 
 
@@ -82,7 +82,7 @@ def test_only_final_output_counts_and_manual_write_is_unchanged(workflow, tmp_pa
 
     # Same input, different final output: keep the converted file.
     result = workflow.processor.process_entry(entry)
-    destination = tmp_path / "Show.S01E01.chi&eng.srt"
+    destination = tmp_path / "Show.S01E01.中英双语.zh-CN.srt"
     assert result["status"] == "written" and destination.read_bytes() == converted
     destination.unlink()
     original.write_bytes(converted)
@@ -175,9 +175,9 @@ def test_season_group_does_not_redownload_or_misattribute_existing_episode(workf
     serve_zip(workflow, subtitle_zip(episodes=(1, 2)))
     if from_cache:
         workflow.season.search_write_package(entries)
-        (tmp_path / "Show.S01E02.chi&eng.srt").unlink()
+        (tmp_path / "Show.S01E02.中英双语.zh-CN.srt").unlink()
     result = workflow.season.process_group(entries)
     assert result["e1"]["reason_code"] == "already_exists" and result["e1"]["written_count"] == 0
-    assert result["e2"]["written"][0]["output_name"] == "Show.S01E02.chi&eng.srt"
+    assert result["e2"]["written"][0]["output_name"] == "Show.S01E02.中英双语.zh-CN.srt"
     workflow.online.download.assert_called_once()
     workflow.online.search.assert_called_once()

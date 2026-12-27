@@ -20,7 +20,19 @@ for (const version of ['plugins.v2', 'plugins.v3']) {
     pluginApi: ref({ applyUpload: async payload => {
       submitted = payload
       return { data: { count: payload.items.length, written: [] } }
-    } }),
+    }, mergeBilingualSubtitles: async payload => ({
+      data: {
+        item: {
+          upload_id: 'merged-pair',
+          source_name: 'Episode.中英双语.srt',
+          target_id: payload.target_id,
+          ext: payload.output_format,
+          language_suffix: 'chi&eng',
+          detected_label: '中英双语',
+        },
+      },
+      message: '已生成中英双语字幕',
+    }) }),
     unwrapResponse: response => response.data,
     errorMessage: error => error.message,
     error: ref(''),
@@ -44,25 +56,35 @@ for (const version of ['plugins.v2', 'plugins.v3']) {
   state.preview.value = {
     session_id: 'sup-session',
     items: [
+      { upload_id: 'chinese', target_id: 'one', ext: '.srt', language_suffix: 'chi', selected: true },
+      { upload_id: 'english', target_id: 'one', ext: '.srt', language_suffix: 'eng', selected: true },
       { upload_id: 'sup-one', target_id: 'one', ext: '.sup', language_suffix: 'und', selected: true },
       { upload_id: 'sup-two', target_id: 'two', ext: '.sup', language_suffix: 'und', selected: false },
     ],
   }
+  state.normalizePreviewItems()
+  assert.equal(state.mergeChineseUploadId.value, 'chinese')
+  assert.equal(state.mergeEnglishUploadId.value, 'english')
+  await state.mergeBilingualSubtitles()
+  assert.equal(state.preview.value.items.find(item => item.upload_id === 'merged-pair').selected, true)
+  assert.equal(state.preview.value.items.find(item => item.upload_id === 'chinese').selected, false)
+  assert.equal(state.preview.value.items.find(item => item.upload_id === 'english').selected, false)
   state.batchLanguageSuffix.value = 'und'
   state.applyBatchLanguageSuffix('chi&eng')
-  assert.equal(state.preview.value.items[0].output_name, 'Episode.01.chi&eng.sup')
-  assert.equal(state.preview.value.items[0].language_suffix, 'chi&eng')
-  assert.equal(state.preview.value.items[1].language_suffix, 'und')
+  assert.equal(state.preview.value.items.find(item => item.upload_id === 'merged-pair').output_name, 'Episode.01.chi&eng.srt')
+  assert.equal(state.preview.value.items.find(item => item.upload_id === 'merged-pair').language_suffix, 'chi&eng')
+  assert.equal(state.preview.value.items.find(item => item.upload_id === 'english').language_suffix, 'eng')
 
   state.applyBatchLanguageSuffix('')
-  assert.equal(state.preview.value.items[0].language_suffix, 'chi&eng')
+  assert.equal(state.preview.value.items.find(item => item.upload_id === 'merged-pair').language_suffix, 'chi&eng')
   state.updateLanguageSuffix('sup-one', 'chi')
   await state.applyUpload()
-  assert.equal(submitted.items.length, 1)
-  assert.equal(submitted.items[0].language_suffix, 'chi')
-  assert.equal(submitted.items[0].ext, '.sup')
-  assert.equal(submitted.items[0].target_id, 'one')
-  assert.equal(submitted.items[0].upload_id, 'sup-one')
+  assert.equal(submitted.items.length, 2)
+  assert.equal(submitted.items.find(item => item.upload_id === 'sup-one').language_suffix, 'chi')
+  assert.equal(submitted.items.find(item => item.upload_id === 'sup-one').ext, '.sup')
+  assert.equal(submitted.items.find(item => item.upload_id === 'sup-one').target_id, 'one')
+  assert.equal(submitted.items.find(item => item.upload_id === 'sup-one').upload_id, 'sup-one')
+  assert.equal(submitted.items.find(item => item.upload_id === 'merged-pair').language_suffix, 'chi&eng')
   assert.equal(submitted.session_id, 'sup-session')
 }
 console.log('V2/V3 upload preview suffix and submission checks passed')

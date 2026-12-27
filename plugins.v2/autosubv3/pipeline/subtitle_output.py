@@ -53,8 +53,41 @@ class SubtitleOutputService:
         return f"chi&{source_suffix}"
 
     @classmethod
+    def subtitle_display_suffix(
+        cls,
+        source_lang: Any = "",
+        output_mode: str = "bilingual",
+        output_variant: str = "ai",
+    ) -> str:
+        """Keep the player language code separate from the human-readable label."""
+        language_suffix = cls.subtitle_lang_suffix(source_lang, output_mode)
+        language_code = "zh-TW" if language_suffix.startswith("cht") else "zh-CN"
+        labels = {
+            "chi": "中文",
+            "chi&eng": "中英双语",
+            "cht&eng": "中英双语",
+            "chi&jp": "中日双语",
+            "cht&jp": "中日双语",
+            "chi&kr": "中韩双语",
+            "cht&kr": "中韩双语",
+        }
+        variant_labels = {
+            "ai": "AI",
+            "aiasr": "AIASR",
+            "aiembedded": "AI内封",
+            "aimatch": "AI匹配",
+            "ailocal": "AI本地",
+        }
+        variant = str(output_variant or "ai").strip().lower()
+        variant_label = variant_labels.get(variant, f"AI{variant.upper()}")
+        label = labels.get(language_suffix)
+        if not label:
+            return f"{language_suffix}.{variant}"
+        return f"{label}{variant_label}.{language_code}"
+
+    @classmethod
     def translated_subtitle_path(cls, file_path: str, source_lang: Any = "", output_mode: str = "bilingual") -> str:
-        return f"{file_path}.{cls.subtitle_lang_suffix(source_lang, output_mode)}.ai.srt"
+        return f"{file_path}.{cls.subtitle_display_suffix(source_lang, output_mode, 'ai')}.srt"
 
     @staticmethod
     def variant_for_source(resolved_source: Any) -> str:
@@ -65,15 +98,16 @@ class SubtitleOutputService:
             ResolvedSource.LOCAL_EXTERNAL.value: "ailocal",
         }.get(str(resolved_source or ""), "ai")
 
+    @classmethod
     def translated_subtitle_path_with_variant(
-        self,
+        cls,
         file_path: str,
         source_lang: Any = "",
         output_mode: str = "bilingual",
         output_variant: str = "ai",
     ) -> str:
-        variant = self._normalize_text(output_variant) or "ai"
-        return f"{file_path}.{self.subtitle_lang_suffix(source_lang, output_mode)}.{variant}.srt"
+        variant = str(output_variant or "").strip() or "ai"
+        return f"{file_path}.{cls.subtitle_display_suffix(source_lang, output_mode, variant)}.srt"
 
     def prepare_output_path(
         self,

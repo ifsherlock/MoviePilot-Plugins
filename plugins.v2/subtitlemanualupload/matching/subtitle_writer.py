@@ -39,6 +39,34 @@ def normalize_output_language_suffix(value: Any, normalize_language_suffix: Norm
     return normalized + DEFAULT_MARKER if is_default else normalized
 
 
+def _render_emby_language_suffix(language_suffix: str) -> str:
+    """Render an internal language bucket as an Emby-compatible filename suffix."""
+    normalized = language_suffix.lower().strip()
+    if "&" in normalized:
+        normalized = "&".join("chi" if part == "chs" else part for part in normalized.split("&"))
+    chinese_code = "zh-TW" if normalized.startswith("cht") else "zh-CN"
+    labels = {
+        "chi&eng": "中英双语",
+        "cht&eng": "中英双语",
+        "chi&jp": "中日双语",
+        "cht&jp": "中日双语",
+        "chi&kr": "中韩双语",
+        "cht&kr": "中韩双语",
+        "other_bilingual": "其他中外双语",
+    }
+    if normalized in labels:
+        return f"{labels[normalized]}.{chinese_code}"
+    return normalized
+
+
+def render_output_language_suffix(value: Any, normalize_language_suffix: NormalizeLanguageSuffix) -> str:
+    language, is_default = _split_output_suffix(value)
+    normalized = normalize_output_language_suffix(language, normalize_language_suffix)
+    normalized = normalized.removesuffix(DEFAULT_MARKER)
+    rendered = _render_emby_language_suffix(normalized)
+    return f"{rendered}{DEFAULT_MARKER}" if is_default else rendered
+
+
 def build_destination_name(
     target_entry: Dict[str, Any],
     subtitle_info: Dict[str, Any],
@@ -47,7 +75,7 @@ def build_destination_name(
     normalize_language_suffix: NormalizeLanguageSuffix,
 ) -> str:
     basename = normalize_text(target_entry.get("basename")) or "subtitle"
-    language_suffix = normalize_output_language_suffix(subtitle_info.get("language_suffix"), normalize_language_suffix)
+    language_suffix = render_output_language_suffix(subtitle_info.get("language_suffix"), normalize_language_suffix)
     ext = normalize_text(subtitle_info.get("ext")) or ".srt"
     if not ext.startswith("."):
         ext = f".{ext}"

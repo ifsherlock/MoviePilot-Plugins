@@ -19,7 +19,7 @@ def test_default_per_episode_follows_first_selected_track(workflow, tmp_path, en
     marker = '.default' if enabled else ''
     for entry in entries:
         video = Path(entry['path'])
-        assert video.with_suffix(f'.chi&eng{marker}.srt').read_bytes() == TEXT
+        assert video.with_suffix(f'.中英双语.zh-CN{marker}.srt').read_bytes() == TEXT
         assert video.with_suffix('.chi.srt').is_file()
     assert len(list(tmp_path.glob('*.default.srt'))) == (2 if enabled else 0)
 
@@ -30,7 +30,7 @@ def test_existing_default_is_respected(workflow, tmp_path):
     original = existing(entry, '.eng.DEFAULT.ass', b'custom subtitle')
     serve_zip(workflow, subtitle_zip())
     result = workflow.processor.search_write_subtitle(entry)
-    assert result['written_by_target']['e1']['output_name'] == 'Show.S01E01.chi&eng.srt'
+    assert result['written_by_target']['e1']['output_name'] == 'Show.S01E01.中英双语.zh-CN.srt'
     assert original.read_bytes() == b'custom subtitle'
 
 

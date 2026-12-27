@@ -105,6 +105,13 @@ def build_api_routes(owner: Any) -> List[Dict[str, Any]]:
             "summary": "应用字幕匹配结果并写入目标目录",
         },
         {
+            "path": "/merge_bilingual_subtitles",
+            "endpoint": upload_api.merge_bilingual_subtitles,
+            "methods": ["POST"],
+            "auth": "bear",
+            "summary": "合成上传会话中的中文与英文字幕",
+        },
+        {
             "path": "/clear_subtitles",
             "endpoint": upload_api.clear_subtitles,
             "methods": ["POST"],

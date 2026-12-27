@@ -6,10 +6,16 @@ from pathlib import Path
 import shutil
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from ..matching.subtitle_language import auto_rank_candidates, required_auto_languages
+from ..matching.subtitle_language import auto_rank_candidates
 from ..online.online_subtitle import build_search_keywords
 from .auto_transfer_models import AUTO_TRANSFER_RETRY_REASONS
-from .auto_transfer_candidates import candidate_failure_result, fallback_languages, iter_prepared_candidates
+from .auto_transfer_candidates import (
+    auto_transfer_language_priority,
+    auto_transfer_required_languages,
+    candidate_failure_result,
+    fallback_languages,
+    iter_prepared_candidates,
+)
 
 
 @dataclass(frozen=True)
@@ -60,11 +66,7 @@ class AutoTransferProcessor:
         task_ids: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         owner = self._owner
-        required = required_auto_languages(
-            getattr(owner, "_auto_subtitle_language_priority", None),
-            strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
-            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
-        )
+        required = auto_transfer_required_languages(owner)
         target = target or self._collaborators.target_from_entry(entry)
         providers = self._collaborators.search_providers()
         if not providers:
@@ -90,9 +92,10 @@ class AutoTransferProcessor:
         ]
         candidates = auto_rank_candidates(
             candidates,
-            getattr(owner, "_auto_subtitle_language_priority", None),
+            auto_transfer_language_priority(owner),
             strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
-            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
+            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)
+                                         or getattr(owner, "_auto_merge_chinese_english", False)),
         )
         if not candidates:
             errors = [str(item.get("message")) for item in search_result.get("messages", [])
@@ -279,11 +282,7 @@ class AutoTransferProcessor:
         task_ids: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         owner = self._owner
-        required = required_auto_languages(
-            getattr(owner, "_auto_subtitle_language_priority", None),
-            strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
-            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
-        )
+        required = auto_transfer_required_languages(owner)
         target = self._collaborators.target_from_entry(entry)
         strategy = owner._normalize_auto_transfer_subtitle_strategy(owner._auto_transfer_subtitle_strategy)
         if target.get("is_stream"):

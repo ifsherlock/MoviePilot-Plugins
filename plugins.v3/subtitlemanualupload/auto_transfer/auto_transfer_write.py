@@ -5,12 +5,13 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..config.config_schema import normalize_auto_multi_subtitle_mode
-from .auto_transfer_candidates import fallback_languages
+from .auto_transfer_candidates import auto_transfer_language_priority, fallback_languages
+from ..matching.bilingual_merge import merge_subtitle_files
 from ..matching.subtitle_language import (
     LEGACY_BILINGUAL_BUCKETS, auto_language_bucket, auto_subtitle_sort_key, is_chinese_language_suffix,
     language_matches_preferences, required_auto_languages,
 )
-from ..matching.subtitle_formats import is_bitmap_subtitle
+from ..matching.subtitle_formats import is_bitmap_subtitle, is_text_subtitle
 from ..online_subtitles.matcher import automatic_identity_conflict
 from ..catalog.target_resolver import (
     auto_fill_missing_targets as fill_missing_target_ids,
@@ -91,11 +92,12 @@ class AutoTransferWriteStrategy:
             return []
 
         mode = normalize_auto_multi_subtitle_mode(getattr(owner, "_auto_multi_subtitle_mode", "best"))
-        priority = getattr(owner, "_auto_subtitle_language_priority", None)
+        priority = auto_transfer_language_priority(owner)
         required = required_auto_languages(
-            priority,
+            auto_transfer_language_priority(owner),
             strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
-            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)),
+            allow_selected_fallback=bool(getattr(owner, "_auto_subtitle_language_fallback", False)
+                                         or getattr(owner, "_auto_merge_chinese_english", False)),
         )
         target_lookup = {item.get("id"): item for item in targets if item.get("id")}
         fallback = fallback_languages(owner)
@@ -108,6 +110,11 @@ class AutoTransferWriteStrategy:
 
         selected: List[Dict[str, Any]] = []
         for target_id, group in grouped.items():
+            if getattr(owner, "_auto_merge_chinese_english", False) and "chi&eng" in auto_transfer_language_priority(owner):
+                bilingual_items = [item for item in group if auto_language_bucket(item.get("language_suffix")) == "chi&eng"]
+                if not bilingual_items:
+                    continue
+                group = bilingual_items
             if required is not None:
                 required_items = [item for item in group if language_matches_preferences(item.get("language_suffix"), required)]
                 if not required_items:
@@ -179,6 +186,7 @@ class AutoTransferWriteStrategy:
                 "written_by_target": {}, "prepared_count": len(prepared_uploads),
             }
         prepared_uploads = safe_uploads
+        prepared_uploads = self._merge_chinese_english_uploads(prepared_uploads, targets, session_dir)
         force_low_confidence = any(bool(entry.get("_force_timeline_write")) for entry in target_entries)
         upload_map = {item["upload_id"]: item for item in prepared_uploads if item.get("upload_id")}
         chosen_items = [
@@ -186,6 +194,13 @@ class AutoTransferWriteStrategy:
             for item in self._collaborators.select_subtitle_items(prepared_uploads, targets)
             if owner._normalize_text(item.get("target_id")) in target_entry_map
         ]
+        merge_bilingual = bool(
+            getattr(owner, "_auto_merge_chinese_english", False)
+            and "chi&eng" in auto_transfer_language_priority(owner)
+        )
+        has_bilingual = any(auto_language_bucket(item.get("language_suffix")) == "chi&eng" for item in chosen_items)
+        if merge_bilingual and prefer_only and not has_bilingual:
+            return {"status": "pending"}
         if not chosen_items:
             return {
                 "status": "failed",
@@ -198,7 +213,10 @@ class AutoTransferWriteStrategy:
         fallback = fallback_languages(owner)
         if prefer_only and fallback:
             mode = normalize_auto_multi_subtitle_mode(getattr(owner, "_auto_multi_subtitle_mode", "best"))
-            needed = fallback[:1] if mode == "best" else fallback
+            if getattr(owner, "_auto_merge_chinese_english", False) and "chi&eng" in auto_transfer_language_priority(owner):
+                needed = ["chi&eng"]
+            else:
+                needed = fallback[:1] if mode == "best" else fallback
             found = {(item["target_id"], auto_language_bucket(item["language_suffix"])) for item in chosen_items}
             if mode == "chinese_all":
                 needed = [lang for lang in needed if lang in LEGACY_BILINGUAL_BUCKETS or is_chinese_language_suffix(lang)]
@@ -329,3 +347,88 @@ class AutoTransferWriteStrategy:
             "missing_target_ids": missing_target_ids,
             "coverage_complete": coverage_complete,
         }
+
+    def _merge_chinese_english_uploads(
+        self,
+        prepared_uploads: List[Dict[str, Any]],
+        targets: List[Dict[str, Any]],
+        session_dir: Path,
+    ) -> List[Dict[str, Any]]:
+        owner = self._owner
+        if not getattr(owner, "_auto_merge_chinese_english", False):
+            return prepared_uploads
+        if "chi&eng" not in auto_transfer_language_priority(owner):
+            return prepared_uploads
+
+        items = self.prepared_items_for_targets(prepared_uploads, targets)
+        upload_by_id = {item.get("upload_id"): item for item in prepared_uploads if item.get("upload_id")}
+        groups: Dict[str, List[Dict[str, Any]]] = {}
+        for item in items:
+            target_id = owner._normalize_text(item.get("target_id"))
+            if target_id:
+                groups.setdefault(target_id, []).append(item)
+
+        merged_uploads: List[Dict[str, Any]] = []
+        consumed_ids = set()
+        for group in groups.values():
+            if any(auto_language_bucket(item.get("language_suffix")) == "chi&eng" for item in group):
+                continue
+            chinese_items = [item for item in group if auto_language_bucket(item.get("language_suffix")) in {"chi", "cht"}]
+            english_items = [item for item in group if auto_language_bucket(item.get("language_suffix")) == "eng"]
+            if not chinese_items or not english_items:
+                continue
+
+            chinese_item = min(chinese_items, key=self.subtitle_preference_sort_key)
+            english_item = min(english_items, key=self.subtitle_preference_sort_key)
+            chinese_upload = upload_by_id[chinese_item["upload_id"]]
+            english_upload = upload_by_id[english_item["upload_id"]]
+            chinese_path = Path(chinese_upload["stored_path"])
+            english_path = Path(english_upload["stored_path"])
+            if not is_text_subtitle(chinese_path) or not is_text_subtitle(english_path):
+                continue
+
+            output_ext = self._bilingual_output_extension()
+            merged_upload_id = owner._hash_text(
+                f"auto-bilingual|{chinese_item['upload_id']}|{english_item['upload_id']}|{output_ext}"
+            )[:24]
+            output_path = session_dir / f"{merged_upload_id}{output_ext}"
+            merge_subtitle_files(chinese_path, english_path, output_path)
+            chinese_suffix = auto_language_bucket(chinese_item.get("language_suffix"))
+            merged_uploads.append({
+                "upload_id": merged_upload_id,
+                "source_name": f"{Path(chinese_upload.get('source_name', 'subtitle')).stem}.中英双语{output_ext}",
+                "archive_name": "中文 + 英文字幕合成",
+                "stored_path": str(output_path),
+                "ext": output_ext,
+                "online_source": "+".join(dict.fromkeys(
+                    value for value in (chinese_upload.get("online_source"), english_upload.get("online_source")) if value
+                )),
+                "online_title": "中英单语字幕自动合成",
+                "translation_source": "merged",
+                "_detected_profile": {"suffix": f"{chinese_suffix}&eng", "label": "中英双语"},
+            })
+            consumed_ids.update((chinese_item["upload_id"], english_item["upload_id"]))
+
+        accepted_bilingual_ids = {
+            item["upload_id"]
+            for item in items
+            if auto_language_bucket(item.get("language_suffix")) == "chi&eng"
+        }
+        accepted_ids = accepted_bilingual_ids | {item["upload_id"] for item in merged_uploads}
+        if not accepted_ids:
+            return []
+        return [
+            item for item in prepared_uploads
+            if item.get("upload_id") in accepted_ids and item.get("upload_id") not in consumed_ids
+        ] + merged_uploads
+
+    def _bilingual_output_extension(self) -> str:
+        owner = self._owner
+        priorities = list(getattr(owner, "_auto_subtitle_format_priority", None) or owner._default_auto_format_priority)
+        for extension in priorities:
+            normalized = str(extension or "").lower()
+            if normalized in {".ass", ".ssa"}:
+                return ".ass"
+            if normalized == ".srt":
+                return ".srt"
+        return ".srt"

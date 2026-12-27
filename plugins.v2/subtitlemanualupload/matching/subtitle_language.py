@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from .subtitle_encoding import decode_subtitle_bytes
 from .subtitle_formats import is_bitmap_subtitle
 
 
@@ -61,6 +62,7 @@ LANGUAGE_PAIR_LABELS = {
     "chi&jp": "中日双语",
     "chi&kr": "中韩双语",
     "cht&eng": "中英双语",
+    "other_bilingual": "其他中外双语",
 }
 
 LEGACY_BILINGUAL_BUCKETS = ["chi&eng", "chi&jp", "chi&kr", "other_bilingual"]
@@ -96,14 +98,9 @@ def normalize_text(value: Any) -> str:
 
 
 def decode_preview_bytes(raw_bytes: bytes) -> str:
-    if not raw_bytes:
-        return ""
-    for encoding in ("utf-8-sig", "utf-16", "gb18030", "big5"):
-        try:
-            return raw_bytes.decode(encoding)
-        except Exception:
-            continue
-    return raw_bytes.decode("utf-8", errors="ignore")
+    # Slice decoded text so the preview cannot split a multibyte character.
+    text, _ = decode_subtitle_bytes(raw_bytes)
+    return text[:16000]
 
 
 def normalize_language_suffix(value: Any) -> str:
@@ -145,7 +142,10 @@ def language_suffix_from_filename(file_name: str, subtitle_exts: Iterable[str]) 
         "japanese": "jpn",
         "korean": "kor",
     }
-    ignored_tail_tokens = {"forced", "sdh", "hi", "cc", "default", "full", "signs", "songs", "commentary"}
+    ignored_tail_tokens = {
+        "forced", "sdh", "hi", "cc", "default", "full", "signs", "songs", "commentary",
+        "ai", "aiasr", "aiembedded", "aimatch", "ailocal",
+    }
     found: List[str] = []
     for token in reversed([item for item in tokens if item]):
         normalized = normalize_language_suffix(token) if any(sep in token for sep in ("&", "+", "/", ",")) else aliases.get(token, "")
@@ -161,6 +161,14 @@ def language_suffix_from_filename(file_name: str, subtitle_exts: Iterable[str]) 
     if not found:
         return {"suffix": "und", "label": "未知"}
 
+    # Keep the standard language token for Emby, while allowing a descriptive
+    # filename segment such as 中英双语AIASR to identify the actual pair.
+    description = stem
+    if re.search(r"中英双语|简英双语|繁英双语|中日双语|中韩双语|中外双语|其他双语|bilingual", description, re.I):
+        profile = language_profile_from_text(description)
+        if profile["suffix"] in LEGACY_BILINGUAL_BUCKETS:
+            return profile
+
     suffix = normalize_language_suffix("&".join(reversed(found)))
     label = LANGUAGE_PAIR_LABELS.get(suffix) or LANGUAGE_LABELS.get(suffix, "未知")
     return {"suffix": suffix, "label": label}
@@ -170,9 +178,13 @@ def detect_language_profile(file_name: str, raw_bytes: bytes, subtitle_exts: Ite
     lowered = file_name.lower()
     filename_suffix = language_suffix_from_filename(file_name, subtitle_exts)
     if filename_suffix["suffix"] != "und":
+        if filename_suffix["suffix"] == "chi&eng" and raw_bytes and not is_bitmap_subtitle(file_name, raw_bytes):
+            preview = _subtitle_dialogue_text(file_name, decode_preview_bytes(raw_bytes))
+            if preview and not re.search(r"[A-Za-z]{2,}", preview):
+                return {"suffix": "chi", "label": "中文"}
         return filename_suffix
 
-    preview = "" if is_bitmap_subtitle(file_name, raw_bytes) else decode_preview_bytes(raw_bytes[:16000])
+    preview = "" if is_bitmap_subtitle(file_name, raw_bytes) else decode_preview_bytes(raw_bytes)
     preview = _subtitle_dialogue_text(file_name, preview)
     cjk_count = len(re.findall(r"[\u4e00-\u9fff]", preview))
     kana_count = len(re.findall(r"[\u3040-\u30ff]", preview))

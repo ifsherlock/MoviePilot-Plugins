@@ -19,7 +19,11 @@ import pytest
 @pytest.fixture(autouse=True)
 def isolate_plugin_module_stubs(monkeypatch):
     loader = load_plugin_module
-    monkeypatch.setattr(sys.modules[__name__], "load_plugin_module", lambda: loader(monkeypatch))
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "load_plugin_module",
+        lambda variant="v2": loader(monkeypatch, variant),
+    )
 
 
 def load_plugin_module(monkeypatch, variant="v2"):
@@ -253,29 +257,55 @@ def test_delete_in_progress_task_is_skipped():
 def test_translated_subtitle_uses_language_ai_suffixes():
     module = load_plugin_module()
 
-    assert module.AutoSubv3._AutoSubv3__translated_subtitle_path("/media/Movie") == "/media/Movie.chi.ai.srt"
-    assert module.AutoSubv3._AutoSubv3__translated_subtitle_path("/media/Movie", "ja") == "/media/Movie.chi&jp.ai.srt"
-    assert module.AutoSubv3._AutoSubv3__translated_subtitle_path("/media/Movie", "en") == "/media/Movie.chi&eng.ai.srt"
-    assert module.AutoSubv3._AutoSubv3__translated_subtitle_path("/media/Movie", "ko") == "/media/Movie.chi&kr.ai.srt"
-    assert module.AutoSubv3._AutoSubv3__translated_subtitle_path("/media/Movie", "zh") == "/media/Movie.chi.ai.srt"
+    assert module.AutoSubv3._AutoSubv3__translated_subtitle_path("/media/Movie") == "/media/Movie.中文AI.zh-CN.srt"
+    assert module.AutoSubv3._AutoSubv3__translated_subtitle_path("/media/Movie", "ja") == "/media/Movie.中日双语AI.zh-CN.srt"
+    assert module.AutoSubv3._AutoSubv3__translated_subtitle_path("/media/Movie", "en") == "/media/Movie.中英双语AI.zh-CN.srt"
+    assert module.AutoSubv3._AutoSubv3__translated_subtitle_path("/media/Movie", "ko") == "/media/Movie.中韩双语AI.zh-CN.srt"
+    assert module.AutoSubv3._AutoSubv3__translated_subtitle_path("/media/Movie", "zh") == "/media/Movie.中文AI.zh-CN.srt"
     assert (
         module.AutoSubv3._AutoSubv3__translated_subtitle_path("/media/Movie", "en", "chinese_only")
-        == "/media/Movie.chi.ai.srt"
+        == "/media/Movie.中文AI.zh-CN.srt"
     )
 
 
-def test_format_translated_content_flattens_bilingual_linebreaks():
-    module = load_plugin_module()
+@pytest.mark.parametrize("variant", ["v2", "v3"])
+def test_format_translated_content_preserves_bilingual_linebreaks(variant):
+    module = load_plugin_module(variant)
     plugin = make_plugin(module)
 
     plugin._subtitle_output_mode = "bilingual"
     assert (
         plugin._AutoSubv3__format_translated_content("Hello\\Nworld\nagain", "你好\n世界")
-        == "你好 世界\nHello world again"
+        == "你好\n世界\nHello\nworld\nagain"
     )
 
     plugin._subtitle_output_mode = "chinese_only"
-    assert plugin._AutoSubv3__format_translated_content("Hello", "你好\n世界") == "你好 世界"
+    assert plugin._AutoSubv3__format_translated_content("Hello", "你好\n世界") == "你好\n世界"
+
+
+@pytest.mark.parametrize("variant", ["v2", "v3"])
+def test_format_translated_content_wraps_both_languages_without_adding_marks(variant):
+    module = load_plugin_module(variant)
+    plugin = make_plugin(module)
+    plugin._subtitle_output_mode = "bilingual"
+
+    source_text = "This is a long English sentence that should wrap between complete words without a new full stop!"
+    translated_text = "这是一段比较长的中文翻译内容，应该在合适的位置换行显示，并且不能凭空增加句末标点！"
+    result = plugin._AutoSubv3__format_translated_content(
+        source_text,
+        translated_text,
+    )
+
+    lines = result.splitlines()
+    assert len(lines) >= 4
+    assert all(module.TranslationService.normalize_subtitle_text_line(line) == line for line in lines)
+    formatted_translation = module.TranslationService.normalize_subtitle_text_block(translated_text)
+    formatted_source = module.TranslationService.normalize_subtitle_text_block(source_text)
+    assert result == f"{formatted_translation}\n{formatted_source}"
+    assert "".join(formatted_translation.splitlines()) == translated_text
+    assert " ".join(formatted_source.splitlines()) == source_text
+    assert result.count("！") == translated_text.count("！")
+    assert result.count("!") == source_text.count("!")
 
 
 def test_submit_tasks_accepts_source_subtitle_override(tmp_path):
@@ -353,15 +383,15 @@ def test_source_variant_suffixes_are_single_segment_for_player_compatibility(tmp
 
     assert (
         module.AutoSubv3._AutoSubv3__translated_subtitle_path_with_variant(base, "ja", "bilingual", "aiasr")
-        == f"{base}.chi&jp.aiasr.srt"
+        == f"{base}.中日双语AIASR.zh-CN.srt"
     )
     assert (
         module.AutoSubv3._AutoSubv3__translated_subtitle_path_with_variant(base, "en", "bilingual", "aiembedded")
-        == f"{base}.chi&eng.aiembedded.srt"
+        == f"{base}.中英双语AI内封.zh-CN.srt"
     )
     assert (
         module.AutoSubv3._AutoSubv3__translated_subtitle_path_with_variant(base, "ko", "bilingual", "aimatch")
-        == f"{base}.chi&kr.aimatch.srt"
+        == f"{base}.中韩双语AI匹配.zh-CN.srt"
     )
 
     default_path, default_variant = plugin._prepare_output_path(
@@ -379,9 +409,9 @@ def test_source_variant_suffixes_are_single_segment_for_player_compatibility(tmp
         module.OverwritePolicy.NEW_VARIANT.value,
     )
 
-    assert default_path == f"{base}.chi&jp.ai.srt"
+    assert default_path == f"{base}.中日双语AI.zh-CN.srt"
     assert default_variant == "ai"
-    assert variant_path == f"{base}.chi&jp.aiasr.srt"
+    assert variant_path == f"{base}.中日双语AIASR.zh-CN.srt"
     assert variant == "aiasr"
 
 
@@ -672,7 +702,7 @@ def test_restart_reuse_preserves_output_variant_and_forces_generation(tmp_path):
     original.status = module.TaskStatus.COMPLETED
     original.complete_time = module.datetime.now()
     original.output_variant = "aiasr"
-    original.output_path = str(tmp_path / "Movie.chi&jp.aiasr.srt")
+    original.output_path = str(tmp_path / "Movie.中日双语AIASR.zh-CN.srt")
 
     result = plugin.restart_tasks([original.task_id])
     rerun = [task for task in plugin._tasks.values() if task.rerun_of == original.task_id][0]
@@ -681,7 +711,7 @@ def test_restart_reuse_preserves_output_variant_and_forces_generation(tmp_path):
     assert rerun.force_generate is True
     assert rerun.output_variant == "aiasr"
     assert rerun.source_policy == module.SourcePolicy.ASR.value
-    assert rerun.reuse_output_path == str(tmp_path / "Movie.chi&jp.aiasr.srt")
+    assert rerun.reuse_output_path == str(tmp_path / "Movie.中日双语AIASR.zh-CN.srt")
     assert rerun.overwrite_policy == module.OverwritePolicy.BACKUP_REPLACE.value
 
 
@@ -697,10 +727,10 @@ def test_prepare_output_path_uses_inherited_variant_for_backup_replace(tmp_path)
         module.ResolvedSource.EMBEDDED.value,
         module.OverwritePolicy.BACKUP_REPLACE.value,
         inherited_variant="aimatch",
-        inherited_output_path=str(tmp_path / "Movie.chi&jp.aimatch.srt"),
+        inherited_output_path=str(tmp_path / "Movie.中日双语AI匹配.zh-CN.srt"),
     )
 
-    assert path == str(tmp_path / "Movie.chi&jp.aimatch.srt")
+    assert path == str(tmp_path / "Movie.中日双语AI匹配.zh-CN.srt")
     assert variant == "aimatch"
 
 
@@ -709,7 +739,7 @@ def test_reuse_backup_replace_writes_original_output_path_even_when_lang_changes
     plugin = make_plugin(module)
     video = tmp_path / "Movie.mkv"
     source_sub = tmp_path / "Movie.en.srt"
-    output = tmp_path / "Movie.chi&jp.aiasr.srt"
+    output = tmp_path / "Movie.中英双语AIASR.zh-CN.srt"
     video.write_bytes(b"video")
     source_sub.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello\n", encoding="utf-8")
     output.write_text("old subtitle", encoding="utf-8")
@@ -781,7 +811,7 @@ def test_force_generate_retries_video_marked_no_audio(tmp_path):
 
     assert status == module.TaskStatus.COMPLETED
     assert called["generate"] is True
-    assert (tmp_path / "Movie.chi&eng.aiasr.srt").exists()
+    assert (tmp_path / "Movie.中英双语AIASR.zh-CN.srt").exists()
 
 
 def test_generation_pipeline_keeps_source_failure_reason_on_task(tmp_path):
@@ -945,7 +975,7 @@ def test_bilingual_ai_subtitle_suffix_is_detected_as_existing_chinese_subtitle()
 
     with tempfile.TemporaryDirectory() as tmpdir:
         video_path = Path(tmpdir) / "Movie.mkv"
-        subtitle_path = Path(tmpdir) / "Movie.chi&jp.ai.srt"
+        subtitle_path = Path(tmpdir) / "Movie.中日双语AI.zh-CN.srt"
         video_path.write_bytes(b"video")
         subtitle_path.write_text("1\n00:00:01,000 --> 00:00:02,000\n你好\nこんにちは\n", encoding="utf-8")
 
@@ -958,7 +988,7 @@ def test_bilingual_ai_subtitle_suffix_is_detected_as_existing_chinese_subtitle()
 
     assert exists is True
     assert lang == "zh"
-    assert filename == "Movie.chi&jp.ai.srt"
+    assert filename == "Movie.中日双语AI.zh-CN.srt"
 
 
 def test_settings_form_uses_compatible_native_schema():

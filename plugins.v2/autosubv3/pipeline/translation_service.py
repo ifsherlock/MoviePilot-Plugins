@@ -6,6 +6,7 @@ from typing import Any, Callable, List, Tuple
 import srt
 
 from ..core.models import TranslationQualityException, UserInterruptException
+from .subtitle_text_formatting import normalize_subtitle_block
 
 
 class TranslationService:
@@ -61,15 +62,15 @@ class TranslationService:
 
     @staticmethod
     def normalize_subtitle_text_line(value: Any) -> str:
-        text = str(value or "")
-        text = text.replace("\\N", " ").replace("\\n", " ").replace("\r", "\n")
-        text = re.sub(r"\s*\n+\s*", " ", text)
-        text = re.sub(r"\s+", " ", text)
-        return text.strip()
+        return normalize_subtitle_block(value).replace("\n", " ")
+
+    @staticmethod
+    def normalize_subtitle_text_block(value: Any) -> str:
+        return normalize_subtitle_block(value)
 
     def format_translated_content(self, original: Any, translated: Any, output_mode: str = None) -> str:
-        trans = self.normalize_subtitle_text_line(translated)
-        origin = self.normalize_subtitle_text_line(original)
+        trans = self.normalize_subtitle_text_block(translated)
+        origin = self.normalize_subtitle_text_block(original)
         if (output_mode or self._output_mode()) == 'chinese_only':
             return trans
         if not origin:

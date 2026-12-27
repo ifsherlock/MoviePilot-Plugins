@@ -348,8 +348,7 @@ class AutoSubv3CompatMixin:
         output_variant: str = "ai",
     ) -> str:
         variant = cls._normalize_text(output_variant) or "ai"
-        suffix = SubtitleOutputService.subtitle_lang_suffix(source_lang, output_mode)
-        return f"{file_path}.{suffix}.{variant}.srt"
+        return SubtitleOutputService.translated_subtitle_path_with_variant(file_path, source_lang, output_mode, variant)
 
     def _prepare_output_path(
         self,

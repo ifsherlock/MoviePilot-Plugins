@@ -58,6 +58,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "auto_subtitle_language_priority": list(DEFAULT_AUTO_LANGUAGE_PRIORITY),
     "auto_subtitle_language_strict": False,
     "auto_subtitle_language_fallback": False,
+    "auto_merge_chinese_english": False,
     "auto_subtitle_format_priority": list(DEFAULT_AUTO_FORMAT_PRIORITY),
     "auto_ass_to_srt_for_ai": True,
     "timeline_max_offset_seconds": 120,
@@ -274,6 +275,7 @@ def normalize_plugin_config(
         "auto_subtitle_language_priority": language_priority,
         "auto_subtitle_language_strict": language_strict,
         "auto_subtitle_language_fallback": bool(raw_config.get("auto_subtitle_language_fallback", False)),
+        "auto_merge_chinese_english": bool(raw_config.get("auto_merge_chinese_english", False)),
         "auto_subtitle_format_priority": normalize_auto_format_priority(
             raw_config.get("auto_subtitle_format_priority"),
             subtitle_exts or DEFAULT_AUTO_FORMAT_PRIORITY,
@@ -524,6 +526,16 @@ def build_config_form(
                             "model": "auto_subtitle_language_fallback",
                             "label": "允许所选单语保底",
                             "hint": "默认关闭。须同时勾选双语和单语；开启后按所选顺序比较候选包，双语缺失时允许所选单语保底，严格模式也适用。",
+                            "persistentHint": True,
+                        },
+                        md=4,
+                    ),
+                    _col(
+                        "VSwitch",
+                        {
+                            "model": "auto_merge_chinese_english",
+                            "label": "自动合成分开的中英字幕",
+                            "hint": "默认关闭。启用后优先使用现成中英双语字幕，缺少时合并同一集的中文和英文文字字幕；语言优先级需包含中英双语。",
                             "persistentHint": True,
                         },
                         md=4,

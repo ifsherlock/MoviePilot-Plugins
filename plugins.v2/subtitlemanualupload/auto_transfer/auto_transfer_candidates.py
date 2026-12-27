@@ -3,17 +3,42 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Tuple
 
-from ..matching.subtitle_language import LEGACY_BILINGUAL_BUCKETS, normalize_auto_language_priority
+from ..matching.subtitle_language import (
+    LEGACY_BILINGUAL_BUCKETS,
+    normalize_auto_language_priority,
+    required_auto_languages,
+)
 from ..online_subtitles.matcher import automatic_identity_conflict
 
 
 def fallback_languages(owner: Any) -> List[str]:
-    if not getattr(owner, "_auto_subtitle_language_fallback", False):
+    merge_chinese_english = bool(getattr(owner, "_auto_merge_chinese_english", False))
+    if not getattr(owner, "_auto_subtitle_language_fallback", False) and not merge_chinese_english:
         return []
-    priority = normalize_auto_language_priority(getattr(owner, "_auto_subtitle_language_priority", None))
+    priority = auto_transfer_language_priority(owner)
     pairs = [lang for lang in priority if lang in LEGACY_BILINGUAL_BUCKETS]
     singles = [lang for lang in priority if lang not in LEGACY_BILINGUAL_BUCKETS]
     return pairs + singles if pairs and singles else []
+
+
+def auto_transfer_language_priority(owner: Any) -> List[str]:
+    priority = normalize_auto_language_priority(getattr(owner, "_auto_subtitle_language_priority", None))
+    if getattr(owner, "_auto_merge_chinese_english", False) and "chi&eng" in priority:
+        for language in ("chi", "cht", "eng"):
+            if language not in priority:
+                priority.append(language)
+    return priority
+
+
+def auto_transfer_required_languages(owner: Any) -> List[str] | None:
+    merge_chinese_english = bool(getattr(owner, "_auto_merge_chinese_english", False))
+    return required_auto_languages(
+        auto_transfer_language_priority(owner),
+        strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
+        allow_selected_fallback=(
+            bool(getattr(owner, "_auto_subtitle_language_fallback", False)) or merge_chinese_english
+        ),
+    )
 
 
 def iter_prepared_candidates(

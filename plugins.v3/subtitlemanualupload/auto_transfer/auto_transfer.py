@@ -82,8 +82,19 @@ class AutoTransferCollaborators:
                 entry,
                 target,
                 subtitle_inventory=owner._subtitle_inventory() if probe else None,
-                language_priority=getattr(owner, "_auto_subtitle_language_priority", None),
-                strict=bool(getattr(owner, "_auto_subtitle_language_strict", False)),
+                language_priority=(
+                    ["chi&eng"]
+                    if getattr(owner, "_auto_merge_chinese_english", False)
+                    and "chi&eng" in (getattr(owner, "_auto_subtitle_language_priority", None) or [])
+                    else getattr(owner, "_auto_subtitle_language_priority", None)
+                ),
+                strict=bool(
+                    getattr(owner, "_auto_subtitle_language_strict", False)
+                    or (
+                        getattr(owner, "_auto_merge_chinese_english", False)
+                        and "chi&eng" in (getattr(owner, "_auto_subtitle_language_priority", None) or [])
+                    )
+                ),
             ),
             check_online_rate_limit=owner._check_online_rate_limit,
             logger=logger,

@@ -1,0 +1,16 @@
+
+.sticky-toolbar[data-v-02b6dee4] {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: rgb(var(--v-theme-surface));
+}
+@media (max-width: 400px) {
+.sticky-toolbar button[data-v-02b6dee4] {
+    width: 40px;
+    height: 40px;
+}
+.sticky-toolbar .smu-title[data-v-02b6dee4] {
+    font-size: 1rem !important;
+}
+}

@@ -295,6 +295,13 @@ const {
   fixTimeline,
   batchLanguageSuffix,
   lastWritten,
+  mergingBilingual,
+  mergeChineseUploadId,
+  mergeEnglishUploadId,
+  mergeOutputFormat,
+  mergeableChineseItems,
+  mergeableEnglishItems,
+  canMergeBilingual,
   uploadTargets,
   batchUploadTargets,
   targetSelectItems,
@@ -320,6 +327,7 @@ const {
   updateLanguageSuffix,
   togglePreviewItem,
   applyBatchLanguageSuffix,
+  mergeBilingualSubtitles,
   resetUploadPreview,
   applyUpload,
 } = useUploadPreview({
@@ -1207,6 +1215,13 @@ defineExpose({
       :timeline-missing="timelineMissing"
       :files="files"
       :preview="preview"
+      :merging-bilingual="mergingBilingual"
+      :can-merge-bilingual="canMergeBilingual"
+      :merge-chinese-upload-id="mergeChineseUploadId"
+      :merge-english-upload-id="mergeEnglishUploadId"
+      :merge-output-format="mergeOutputFormat"
+      :mergeable-chinese-items="mergeableChineseItems"
+      :mergeable-english-items="mergeableEnglishItems"
       :target-select-items="targetSelectItems"
       :upload-targets="uploadTargets"
       :format-bytes="formatBytes"
@@ -1223,6 +1238,10 @@ defineExpose({
       @toggle-preview-item="togglePreviewItem"
       @update-preview-target="updatePreviewTarget"
       @update-language-suffix="updateLanguageSuffix"
+      @update-merge-chinese="mergeChineseUploadId = $event"
+      @update-merge-english="mergeEnglishUploadId = $event"
+      @update-merge-format="mergeOutputFormat = $event"
+      @merge-bilingual="mergeBilingualSubtitles"
   />
 </template>
 

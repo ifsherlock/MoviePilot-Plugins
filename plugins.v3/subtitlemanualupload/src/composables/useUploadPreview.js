@@ -33,6 +33,10 @@ export function useUploadPreview({
   const fixTimeline = ref(false)
   const batchLanguageSuffix = ref('')
   const lastWritten = ref([])
+  const mergingBilingual = ref(false)
+  const mergeChineseUploadId = ref('')
+  const mergeEnglishUploadId = ref('')
+  const mergeOutputFormat = ref('.srt')
 
   const uploadTargets = computed(() => uploadScopeTargets.value.filter(item => !isLocked(item.id) && item.writable !== false))
   const batchUploadTargets = computed(() => {
@@ -62,16 +66,65 @@ export function useUploadPreview({
   })
   const hasSelectedPreviewStreamTargets = computed(() => selectedPreviewTargets.value.some(isStreamTarget))
   const timelineEnabledForApply = computed(() => fixTimeline.value && timelineAvailable.value && !allSelectedPreviewTargetsAreStream.value)
+  const mergeableChineseItems = computed(() => mergeableItemsForLanguage(['chi', 'chs', 'cht']))
+  const mergeableEnglishItems = computed(() => mergeableItemsForLanguage(['eng', 'en']))
+  const canMergeBilingual = computed(() => {
+    const chinese = (preview.value?.items || []).find(item => item.upload_id === mergeChineseUploadId.value)
+    const english = (preview.value?.items || []).find(item => item.upload_id === mergeEnglishUploadId.value)
+    return Boolean(
+      chinese
+      && english
+      && chinese.upload_id !== english.upload_id
+      && chinese.target_id
+      && chinese.target_id === english.target_id
+      && !mergingBilingual.value,
+    )
+  })
+
+  function mergeableItemsForLanguage(languageCodes) {
+    const targetMap = new Map(uploadTargets.value.map(target => [target.id, target]))
+    const textExtensions = new Set(['.ass', '.srt', '.ssa', '.sbv', '.vtt', '.webvtt', '.smi', '.sami', '.ttml', '.dfxp'])
+    return (preview.value?.items || [])
+      .filter(item => languageCodes.includes(String(item.language_suffix || '').toLowerCase())
+        && textExtensions.has(String(item.ext || '').toLowerCase()))
+      .map(item => ({
+        title: `${item.source_name || item.upload_id} · ${compactTargetName(targetMap.get(item.target_id) || {})}`,
+        value: item.upload_id,
+      }))
+  }
+
+  function selectDefaultBilingualSources() {
+    const chineseItems = mergeableChineseItems.value
+    const englishItems = mergeableEnglishItems.value
+    for (const chinese of chineseItems) {
+      const chineseItem = preview.value.items.find(item => item.upload_id === chinese.value)
+      const english = englishItems.find(candidate => {
+        const englishItem = preview.value.items.find(item => item.upload_id === candidate.value)
+        return englishItem?.target_id === chineseItem?.target_id
+      })
+      if (english) {
+        mergeChineseUploadId.value = chinese.value
+        mergeEnglishUploadId.value = english.value
+        return
+      }
+    }
+    mergeChineseUploadId.value = ''
+    mergeEnglishUploadId.value = ''
+  }
 
   function clearUploadPreviewState() {
     preview.value = null
     lastWritten.value = []
+    mergeChineseUploadId.value = ''
+    mergeEnglishUploadId.value = ''
   }
 
   function clearUploadDialogState() {
     files.value = []
     preview.value = null
     batchLanguageSuffix.value = ''
+    mergeChineseUploadId.value = ''
+    mergeEnglishUploadId.value = ''
   }
 
   function normalizePreviewItems() {
@@ -82,6 +135,10 @@ export function useUploadPreview({
       item.output_name = item.output_name || buildOutputName(target, item)
       item.selected = item.selected !== false && (!preferSingleCandidate || index === 0)
     })
+    if (!mergeableChineseItems.value.some(item => item.value === mergeChineseUploadId.value)
+      || !mergeableEnglishItems.value.some(item => item.value === mergeEnglishUploadId.value)) {
+      selectDefaultBilingualSources()
+    }
   }
 
   function openUploadDialog(scopeTargets, title) {
@@ -98,6 +155,8 @@ export function useUploadPreview({
     files.value = []
     preview.value = null
     batchLanguageSuffix.value = ''
+    mergeChineseUploadId.value = ''
+    mergeEnglishUploadId.value = ''
     lastWritten.value = []
     error.value = ''
     message.value = ''
@@ -239,6 +298,41 @@ export function useUploadPreview({
     })
   }
 
+  async function mergeBilingualSubtitles() {
+    if (!canMergeBilingual.value || !preview.value) return
+    mergingBilingual.value = true
+    error.value = ''
+    try {
+      const chinese = preview.value.items.find(item => item.upload_id === mergeChineseUploadId.value)
+      const english = preview.value.items.find(item => item.upload_id === mergeEnglishUploadId.value)
+      const response = await pluginApi.value.mergeBilingualSubtitles({
+        session_id: preview.value.session_id,
+        chinese_upload_id: chinese.upload_id,
+        english_upload_id: english.upload_id,
+        target_id: chinese.target_id,
+        output_format: mergeOutputFormat.value,
+      })
+      const item = unwrapResponse(response)?.item
+      if (!item?.upload_id) throw new Error('服务端没有返回合成字幕')
+      const target = uploadTargets.value.find(targetItem => targetItem.id === item.target_id)
+      item.output_name = item.output_name || buildOutputName(target, item)
+      preview.value.items = [
+        ...preview.value.items.filter(existing => existing.upload_id !== item.upload_id),
+        { ...item, selected: true },
+      ]
+      preview.value.items.forEach(existing => {
+        if (existing.upload_id === chinese.upload_id || existing.upload_id === english.upload_id) {
+          existing.selected = false
+        }
+      })
+      message.value = response?.message || '已生成中英双语字幕'
+    } catch (err) {
+      error.value = errorMessage(err, '中英字幕合成失败')
+    } finally {
+      mergingBilingual.value = false
+    }
+  }
+
   function resetUploadPreview() {
     files.value = []
     preview.value = null
@@ -297,6 +391,13 @@ export function useUploadPreview({
     fixTimeline,
     batchLanguageSuffix,
     lastWritten,
+    mergingBilingual,
+    mergeChineseUploadId,
+    mergeEnglishUploadId,
+    mergeOutputFormat,
+    mergeableChineseItems,
+    mergeableEnglishItems,
+    canMergeBilingual,
     uploadTargets,
     batchUploadTargets,
     targetSelectItems,
@@ -329,6 +430,7 @@ export function useUploadPreview({
     updateLanguageSuffix,
     togglePreviewItem,
     applyBatchLanguageSuffix,
+    mergeBilingualSubtitles,
     resetUploadPreview,
     applyUpload,
   }

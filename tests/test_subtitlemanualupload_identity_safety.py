@@ -170,7 +170,7 @@ def test_optional_fallback_compares_actual_files_across_packages(workflow, tmp_p
     split_packages(workflow, include_pair=include_pair)
     result = workflow.processor.process_entry(entry_for(tmp_path))
     assert result["status"] == "written", result
-    expected = {"Show.S01E01.chi&eng.ass"} if include_pair else {"Show.S01E01.chi.ass"}
+    expected = {"Show.S01E01.中英双语.zh-CN.ass"} if include_pair else {"Show.S01E01.chi.ass"}
     if include_pair and mode == "chinese_all":
         expected.add("Show.S01E01.chi.ass")
     assert {path.name for path in tmp_path.glob("*.ass")} == expected
@@ -193,7 +193,7 @@ def test_fallback_still_searches_for_pair_when_single_already_exists(workflow, t
     entry["subtitles"] = [{"language_suffix": "chi"}]
     split_packages(workflow)
     assert workflow.processor.process_entry(entry)["status"] == "written"
-    assert (tmp_path / "Show.S01E01.chi&eng.ass").is_file()
+    assert (tmp_path / "Show.S01E01.中英双语.zh-CN.ass").is_file()
 
 
 def test_season_fallback_compares_and_caches_both_languages(workflow, tmp_path):
@@ -265,7 +265,7 @@ def test_episode_without_series_title_is_not_a_conflict(workflow, tmp_path, memb
     serve_zip(workflow, subtitle_pack([member]))
     result = workflow.processor.process_entry(entry_for(tmp_path))
     assert result["status"] == "written", result
-    assert (tmp_path / "Show.S01E01.chi&eng.srt").is_file()
+    assert (tmp_path / "Show.S01E01.中英双语.zh-CN.srt").is_file()
 
 
 @pytest.mark.parametrize("member", ["2000", "X.Men.2000.Special.Edition", "XMen.2000"])
@@ -307,7 +307,7 @@ def test_pair_outranks_single_and_reports_actual_package(workflow, tmp_path):
     workflow.online.search.return_value["results"][1]["title"] = "Show 双语 B"
     result = workflow.processor.process_entry(entry_for(tmp_path))
     assert result["result"] == "Show 双语 B"
-    assert {path.name for path in tmp_path.glob("*.ass")} == {"Show.S01E01.chi&eng.ass"}
+    assert {path.name for path in tmp_path.glob("*.ass")} == {"Show.S01E01.中英双语.zh-CN.ass"}
 
 
 @pytest.mark.parametrize("pair", [False, True])
@@ -323,7 +323,7 @@ def test_fallback_keeps_existing_single_file(workflow, tmp_path, pair):
     assert result["status"] == ("written" if pair else "skipped")
     assert original.read_bytes() == b"keep me"
     assert not list(tmp_path.glob("*.mp-timeline-bk"))
-    assert (tmp_path / "Show.S01E01.chi&eng.ass").exists() == pair
+    assert (tmp_path / "Show.S01E01.中英双语.zh-CN.ass").exists() == pair
 
 
 def test_bad_season_does_not_replace_cache(workflow, tmp_path):
