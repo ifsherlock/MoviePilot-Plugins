@@ -5,6 +5,7 @@ from typing import Any, Dict
 
 from fastapi import HTTPException, Request
 
+from ..auto_transfer.auto_transfer_queue import AutoTransferPersistenceError
 from ..config.config_schema import host_from_url
 from ..timeline.timeline_fixer import check_timeline_fixer_dependencies
 
@@ -102,6 +103,18 @@ class StatusApi:
             raise HTTPException(status_code=409, detail="任务不存在、仍在处理中或不允许重试")
         message = "已强制重新处理低可信调轴任务" if force_low_confidence else "已重新加入自动入库队列"
         return owner._ok(service.auto_transfer_queue_snapshot(limit=200), message=message)
+
+    def cancel_pending_auto_transfer_tasks(self, request: Request) -> Dict[str, Any]:
+        owner = self.owner
+        service = owner.services.auto_transfer()
+        try:
+            cancelled = service.cancel_pending_auto_transfer_tasks()
+        except AutoTransferPersistenceError as exc:
+            raise HTTPException(status_code=500, detail="取消失败，无法保存队列，已保留原任务") from exc
+        return owner._ok(
+            {**service.auto_transfer_queue_snapshot(limit=200), "cancelled": cancelled},
+            message=f"已取消 {cancelled} 个自动入库任务" if cancelled else "当前没有可取消的排队任务",
+        )
 
     async def clear_auto_transfer_history(self, request: Request) -> Dict[str, Any]:
         owner = self.owner

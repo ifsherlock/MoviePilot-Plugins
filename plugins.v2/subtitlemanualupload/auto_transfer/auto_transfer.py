@@ -377,6 +377,9 @@ class AutoTransferService:
     def retry_auto_transfer_task(self, task_id: str, *, force_low_confidence: bool = False) -> bool:
         return self._queue.retry_task(task_id, force_low_confidence=force_low_confidence)
 
+    def cancel_pending_auto_transfer_tasks(self) -> int:
+        return self._queue.cancel_pending()
+
     def clear_auto_transfer_history(self) -> int:
         return self._queue.clear_history()
 

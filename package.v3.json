@@ -3,7 +3,7 @@
     "name": "海拉鲁字幕大师",
     "description": "支持字幕搜索、上传、匹配、改名、智能调轴与自动入库的字幕管理插件。",
     "labels": "字幕,ChineseSubFinder,媒体库,整理",
-    "version": "1.2.32",
+    "version": "1.2.33",
     "icon": "https://raw.githubusercontent.com/ifsherlock/MoviePilot-Plugins/main/icons/hyrule-subtitle-master.png",
     "author": "ifsherlock",
     "author_url": "https://github.com/ifsherlock",
@@ -11,6 +11,7 @@
     "system_version": ">=3.0.0",
     "release": true,
     "history": {
+      "v1.2.33": "自动入库队列新增“取消全部排队”。确认后一次移除全部排队和等待重试的任务，保留正在处理的任务、历史记录和已写入的字幕。",
       "v1.2.32": "字幕合成和 AI 双语字幕按中英文宽度自动换行，断行尽量保留英文单词；不插入标点，保留原有语气标点。",
       "v1.2.31": "支持在上传和在线预览中合成中英双语 SRT 或 ASS。自动入库可选合成同集单语字幕，默认关闭。识别新版 AI 双语字幕文件名。",
       "v1.2.30": "确认 SubHD 默认入口为 https://subhd.tv，新安装或未配置站点地址时使用该入口，保留已保存的自定义地址。",

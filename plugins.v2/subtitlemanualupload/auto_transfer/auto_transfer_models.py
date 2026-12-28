@@ -3,8 +3,10 @@ from __future__ import annotations
 from typing import Any, Callable, Dict
 
 
-AUTO_TRANSFER_ACTIVE_STATUSES = {"pending", "retry_wait", "in_progress"}
-AUTO_TRANSFER_PUBLIC_STATUSES = AUTO_TRANSFER_ACTIVE_STATUSES | {"completed", "skipped", "failed"}
+AUTO_TRANSFER_WAITING_STATUSES = {"pending", "retry_wait"}
+AUTO_TRANSFER_ACTIVE_STATUSES = AUTO_TRANSFER_WAITING_STATUSES | {"in_progress"}
+AUTO_TRANSFER_HISTORY_STATUSES = {"completed", "skipped", "failed"}
+AUTO_TRANSFER_PUBLIC_STATUSES = AUTO_TRANSFER_ACTIVE_STATUSES | AUTO_TRANSFER_HISTORY_STATUSES
 AUTO_TRANSFER_RETRY_REASONS = {"no_subtitle", "search_failed", "download_failed", "parse_failed"}
 
 

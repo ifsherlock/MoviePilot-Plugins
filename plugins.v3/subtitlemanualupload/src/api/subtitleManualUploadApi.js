@@ -44,6 +44,9 @@ export function createSubtitleManualUploadApi(api, pluginBase) {
     retryAutoTransferTask(payload) {
       return post('/auto_transfer_queue/retry', payload)
     },
+    cancelPendingAutoTransferTasks() {
+      return post('/auto_transfer_queue/cancel_pending', {})
+    },
     clearAutoTransferHistory(payload = {}) {
       return post('/auto_transfer_queue/clear_history', payload)
     },

@@ -176,12 +176,14 @@ const {
   autoQueueDialog,
   autoQueueMutating,
   autoQueueActionTaskId,
+  autoQueueWaitingCount,
   autoQueueTasks,
   autoQueueSummaryText,
   applyAutoTransferSummary,
   stopAutoQueuePolling,
   loadAutoTransferQueue,
   retryAutoTransferTask,
+  cancelPendingAutoTransferTasks,
   clearAutoTransferHistory,
 } = useAutoTransferQueue({
   pluginApi,
@@ -1111,9 +1113,11 @@ defineExpose({
       :auto-queue-tasks="autoQueueTasks"
       :auto-queue-mutating="autoQueueMutating"
       :auto-queue-action-task-id="autoQueueActionTaskId"
+      :auto-queue-waiting-count="autoQueueWaitingCount"
       @load-auto-transfer-queue="loadAutoTransferQueue"
       @retry-auto-transfer-task="retryAutoTransferTask"
       @force-auto-transfer-task="task => retryAutoTransferTask(task, { forceLowConfidence: true })"
+      @cancel-pending-auto-transfer-tasks="cancelPendingAutoTransferTasks"
       @clear-auto-transfer-history="clearAutoTransferHistory"
     />
 

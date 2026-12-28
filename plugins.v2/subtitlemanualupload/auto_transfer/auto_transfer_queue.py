@@ -4,12 +4,14 @@ from collections import OrderedDict
 import math
 import threading
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .auto_transfer_models import (
     AUTO_TRANSFER_ACTIVE_STATUSES,
+    AUTO_TRANSFER_HISTORY_STATUSES,
     AUTO_TRANSFER_PUBLIC_STATUSES,
     AUTO_TRANSFER_RETRY_REASONS,
+    AUTO_TRANSFER_WAITING_STATUSES,
     build_auto_transfer_task,
     is_auto_transfer_task_active,
     public_auto_transfer_task,
@@ -255,7 +257,7 @@ class AutoTransferQueue:
                 (
                     key
                     for key, task in tasks.items()
-                    if task.get("status") not in AUTO_TRANSFER_ACTIVE_STATUSES
+                    if task.get("status") in AUTO_TRANSFER_HISTORY_STATUSES
                 ),
                 None,
             )
@@ -346,7 +348,7 @@ class AutoTransferQueue:
             return
         if status in {"written", "ai_submitted"}:
             status = "completed"
-        if status not in {"completed", "skipped", "failed"}:
+        if status not in AUTO_TRANSFER_HISTORY_STATUSES:
             result = {"status": "failed", "reason": f"自动入库返回未知状态：{status}"}
             status = "failed"
         now = self._time.time()
@@ -408,19 +410,36 @@ class AutoTransferQueue:
             self._ensure_worker()
         return True
 
-    def clear_history(self) -> int:
+    def _remove_locked(self, statuses: Set[str]) -> List[Dict[str, Any]]:
+        owner = self._owner
+        original = owner._auto_transfer_tasks
+        removed = [task for task in original.values() if task["status"] in statuses]
+        if not removed:
+            return []
+        # Keep the original queue intact until the new snapshot is durable.
+        owner._auto_transfer_tasks = original.copy()
+        for task in removed:
+            del owner._auto_transfer_tasks[task["id"]]
+        try:
+            self._persist_locked()
+        except AutoTransferPersistenceError:
+            owner._auto_transfer_tasks = original
+            raise
+        return removed
+
+    def cancel_pending(self) -> int:
         owner = self._owner
         with owner._transfer_auto_lock:
-            removable = [
-                task_id
-                for task_id, task in (owner._auto_transfer_tasks or OrderedDict()).items()
-                if task.get("status") not in AUTO_TRANSFER_ACTIVE_STATUSES
-            ]
-            for task_id in removable:
-                owner._auto_transfer_tasks.pop(task_id, None)
-            if removable:
-                self._persist_locked()
-        return len(removable)
+            removed = self._remove_locked(AUTO_TRANSFER_WAITING_STATUSES)
+            for task in removed:
+                owner._transfer_auto_recent.pop(task["entry_key"], None)
+            if removed:
+                owner._auto_transfer_wakeup.set()
+            return len(removed)
+
+    def clear_history(self) -> int:
+        with self._owner._transfer_auto_lock:
+            return len(self._remove_locked(AUTO_TRANSFER_HISTORY_STATUSES))
 
     def claim_next_batch(self) -> Tuple[List[Dict[str, Any]], float]:
         owner = self._owner
@@ -431,7 +450,7 @@ class AutoTransferQueue:
             pending = [
                 task
                 for task in (owner._auto_transfer_tasks or OrderedDict()).values()
-                if task.get("status") in {"pending", "retry_wait"}
+                if task.get("status") in AUTO_TRANSFER_WAITING_STATUSES
             ]
             if not pending:
                 owner._auto_transfer_worker = None

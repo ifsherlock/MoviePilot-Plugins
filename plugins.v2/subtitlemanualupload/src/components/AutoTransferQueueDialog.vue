@@ -1,14 +1,21 @@
 <script setup>
+import { computed } from 'vue'
 import FileLabel from './FileLabel.vue'
 
-defineProps({
+const props = defineProps({
   modelValue: { type: Boolean, default: false },
   mobile: { type: Boolean, default: false },
   autoQueueSummaryText: { type: String, default: '' },
   autoTransferQueue: { type: Object, default: () => ({}) },
   autoQueueTasks: { type: Array, default: () => [] },
   autoQueueMutating: { type: Boolean, default: false },
+  autoQueueWaitingCount: { type: Number, default: 0 },
   autoQueueActionTaskId: { type: String, default: '' },
+})
+
+const hasHistory = computed(() => {
+  const summary = props.autoTransferQueue.summary
+  return summary?.completed || summary?.failed || summary?.skipped
 })
 
 defineEmits([
@@ -16,6 +23,7 @@ defineEmits([
   'load-auto-transfer-queue',
   'retry-auto-transfer-task',
   'force-auto-transfer-task',
+  'cancel-pending-auto-transfer-tasks',
   'clear-auto-transfer-history',
 ])
 </script>
@@ -40,16 +48,6 @@ defineEmits([
         </div>
         <div class="online-title-actions">
           <VBtn
-            v-if="autoQueueTasks.some(task => !['pending', 'in_progress', 'retry_wait'].includes(task.status))"
-            variant="text"
-            color="error"
-            prepend-icon="mdi-delete-sweep-outline"
-            :disabled="autoQueueMutating"
-            @click="$emit('clear-auto-transfer-history')"
-          >
-            清空历史
-          </VBtn>
-          <VBtn
             variant="tonal"
             icon="mdi-refresh"
             aria-label="刷新队列"
@@ -62,6 +60,28 @@ defineEmits([
       </VCardTitle>
       <VDivider />
       <VCardText>
+        <div v-if="autoQueueWaitingCount || hasHistory" class="auto-queue-bulk-actions">
+          <VBtn
+            v-if="autoQueueWaitingCount"
+            variant="tonal"
+            color="error"
+            prepend-icon="mdi-cancel"
+            :disabled="autoQueueMutating"
+            @click="$emit('cancel-pending-auto-transfer-tasks')"
+          >
+            取消全部排队
+          </VBtn>
+          <VBtn
+            v-if="hasHistory"
+            variant="text"
+            color="error"
+            prepend-icon="mdi-delete-sweep-outline"
+            :disabled="autoQueueMutating"
+            @click="$emit('clear-auto-transfer-history')"
+          >
+            清空历史
+          </VBtn>
+        </div>
         <VAlert v-if="autoTransferQueue.summary?.persistence_error" type="error" variant="tonal">
           {{ autoTransferQueue.summary.persistence_error }}
         </VAlert>
@@ -135,6 +155,7 @@ defineEmits([
   justify-content: space-between;
   gap: 16px;
   align-items: flex-start;
+  white-space: normal;
 }
 
 .dialog-title p {
@@ -154,7 +175,15 @@ defineEmits([
 }
 
 .online-title-actions {
+  flex-shrink: 0;
   justify-content: flex-end;
+}
+
+.auto-queue-bulk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
 .auto-queue-rates {
@@ -233,18 +262,13 @@ defineEmits([
 }
 
 @media (max-width: 720px) {
-  .dialog-title {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    white-space: normal;
-    overflow-wrap: anywhere;
+  .dialog-title,
+  .online-title-actions {
+    gap: 4px;
   }
 
-  .online-title-actions {
-    flex-wrap: wrap;
-    gap: 6px;
-    width: 100%;
-    justify-content: flex-end;
+  .dialog-title {
+    overflow-wrap: anywhere;
   }
 
   .auto-queue-row {

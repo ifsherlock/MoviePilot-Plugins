@@ -284,6 +284,57 @@ def test_terminal_results_never_schedule_automatic_retry(queue_env, result):
     assert queue_env.queue.claim_next_batch() == ([], -1)
 
 
+def test_cancel_pending_removes_entire_waiting_queue_and_preserves_other_tasks(queue_env):
+    env = queue_env
+    env.owner._auto_transfer_queue_history_limit = 3000
+    entries = [entry(str(i)) for i in range(2010)]
+    assert env.queue.enqueue_entries(entries) == (2010, 0)
+    batch, _ = env.queue.claim_next_batch()
+    running = batch[0]["id"]
+    retry, completed, failed, skipped = list(env.owner._auto_transfer_tasks)[1:5]
+    env.queue.finish_tasks({
+        retry: NO_SUBTITLE, completed: {"status": "written"},
+        failed: {"status": "failed"}, skipped: {"status": "skipped"},
+    })
+    env.queue.finish_task(list(env.owner._auto_transfer_tasks)[1], {"status": "wait_emby"})
+    assert env.queue.summary()["retry_wait"] == 1
+    assert env.queue.summary()["pending"] == 2005
+    preserved = {running, completed, failed, skipped}
+    before = copy.deepcopy([t for k, t in env.owner._auto_transfer_tasks.items() if k in preserved])
+    env.owner.save_data = Mock(wraps=env.owner.save_data)
+    env.owner._auto_transfer_wakeup.clear()
+
+    assert env.queue.cancel_pending() == 2006
+    assert env.owner._auto_transfer_wakeup.is_set()
+    assert list(env.owner._auto_transfer_tasks.values()) == before
+    assert env.storage["auto_transfer_queue"]["tasks"] == before
+    assert env.queue.cancel_pending() == 0
+    env.owner.save_data.assert_called_once()
+    assert not env.queue.retry_task(retry)
+    env.queue.finish_task(running, {"status": "written"})
+    owner, restored = env.make()
+    restored.restore()
+    assert set(owner._auto_transfer_tasks) == preserved
+    assert restored.claim_next_batch() == ([], -1)
+    assert env.queue.enqueue_entries([entries[1], entries[-1], entries[2]]) == (2, 1)
+
+
+def test_cancel_pending_rolls_back_on_save_failure(queue_env, sup_modules, monkeypatch):
+    env = queue_env
+    task = queued_task(env)
+    before = copy.deepcopy(env.storage)
+    error = sup_modules.load("auto_transfer.auto_transfer_queue").AutoTransferPersistenceError
+    with monkeypatch.context() as patch:
+        patch.setattr(env.owner, "save_data", Mock(side_effect=OSError("disk full")))
+        with pytest.raises(error, match="disk full"):
+            env.queue.cancel_pending()
+    assert env.queue.summary()["pending"] == 1
+    assert task["entry_key"] in env.owner._transfer_auto_recent
+    env.queue.flush_pending()
+    assert env.storage == before
+    assert env.queue.cancel_pending() == 1
+
+
 def test_disabled_retry_keeps_failed_outcome(queue_env):
     env = queue_env
     env.owner._auto_transfer_retry_enabled = False
@@ -612,6 +663,34 @@ def make_worker_service(env, modules):
                   time_module=env.clock, http_exception=RuntimeError)
     env.owner._claim_next_auto_transfer_batch = service.claim_next_auto_transfer_batch
     return service
+
+
+def test_cancel_pending_during_worker_batch_does_not_interrupt_or_start_next_task(queue_env, sup_modules):
+    env = queue_env
+    assert env.queue.enqueue_entries([entry("first"), entry("second")]) == (2, 0)
+    service = make_worker_service(env, sup_modules)
+    entered, release = threading.Event(), threading.Event()
+    processed = []
+
+    def process(batch):
+        processed.extend(task["entry"]["id"] for task in batch)
+        entered.set()
+        assert release.wait(3)
+        service._queue.finish_tasks({task["id"]: {"status": "written"} for task in batch})
+
+    env.owner._process_transfer_auto_task_batch = process
+    service.ensure_transfer_auto_worker()
+    worker = env.owner._auto_transfer_worker
+    try:
+        assert entered.wait(2)
+        assert service.cancel_pending_auto_transfer_tasks() == 1
+        assert service.auto_transfer_queue_summary()["in_progress"] == 1
+    finally:
+        release.set()
+        worker.join(2)
+    assert not worker.is_alive()
+    assert processed == ["first"]
+    assert service.auto_transfer_queue_summary()["completed"] == 1
 
 
 def test_replacement_waits_for_blocked_old_worker_and_preserves_fresh_tasks(queue_env, sup_modules):

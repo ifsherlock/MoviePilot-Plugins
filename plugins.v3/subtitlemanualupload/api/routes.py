@@ -84,6 +84,13 @@ def build_api_routes(owner: Any) -> List[Dict[str, Any]]:
             "summary": "重试自动入库字幕任务",
         },
         {
+            "path": "/auto_transfer_queue/cancel_pending",
+            "endpoint": status_api.cancel_pending_auto_transfer_tasks,
+            "methods": ["POST"],
+            "auth": "bear",
+            "summary": "取消全部排队和等待重试的自动入库字幕任务",
+        },
+        {
             "path": "/auto_transfer_queue/clear_history",
             "endpoint": status_api.clear_auto_transfer_history,
             "methods": ["POST"],
