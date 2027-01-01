@@ -1,12 +1,13 @@
-from concurrent.futures import Future
-from datetime import datetime, timedelta, timezone
 import importlib
+import sys
+from concurrent.futures import Future
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import sys
 from threading import Thread
 from time import monotonic, sleep
 from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -19,7 +20,7 @@ def subhd_modules(monkeypatch):
     for name, module in {
         package.__name__: package,
         "app.sdk.config": SimpleNamespace(settings=SimpleNamespace(PROXY=None, TZ="Asia/Shanghai")),
-        "app.sdk.logging": SimpleNamespace(logger=SimpleNamespace()),
+        "app.sdk.logging": SimpleNamespace(logger=Mock()),
         "app.schemas.types": SimpleNamespace(NotificationType=SimpleNamespace(Plugin="plugin")),
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
@@ -130,7 +131,7 @@ def test_expiry_check_respects_saved_reminder_switch(monkeypatch, subhd_modules,
 
 def test_renewal_reminds_once_per_day_in_the_last_72_hours(monkeypatch, tmp_path, subhd_modules):
     browser_module, _ = subhd_modules
-    instant = datetime(2027, 1, 3, 11, tzinfo=timezone.utc)
+    instant = datetime(2027, 1, 3, 11, tzinfo=UTC)
 
     class TestClock(datetime):
         @classmethod
@@ -184,10 +185,153 @@ def test_only_scheduled_renewal_sends_one_code(monkeypatch, subhd_modules, sched
         assert messages[0]["save_history"] is False
 
 
-def test_browser_waits_for_official_page_then_reuses_profile(
-    monkeypatch, tmp_path, subhd_modules, serve_subhd_pages,
-):
+@pytest.fixture
+def browser_contexts(monkeypatch):
     playwright = pytest.importorskip("playwright.sync_api")
+    contexts = []
+    with playwright.sync_playwright() as browser_api:
+        if not Path(browser_api.chromium.executable_path).is_file():
+            pytest.skip("Chromium is unavailable")
+
+        def launch(*, user_data_dir, headless, accept_downloads, **kwargs):
+            context = browser_api.chromium.launch_persistent_context(
+                user_data_dir, headless=headless, accept_downloads=accept_downloads
+            )
+            contexts.append(context)
+            return context
+
+        monkeypatch.setitem(sys.modules, "cloakbrowser", SimpleNamespace(launch_persistent_context=launch))
+        yield contexts
+
+
+@pytest.mark.parametrize("renew", [False, True])
+def test_daily_limit_pauses_background_only_and_preserves_verification(
+    monkeypatch, tmp_path, subhd_modules, serve_subhd_pages, browser_contexts, renew,
+):
+    browser_module, _ = subhd_modules
+    origin, pages = serve_subhd_pages
+    pages["/"] = '<a href="/a/abc">Subtitle</a>'
+    pages["/a/abc"] = """
+        <button class="subtitle-prepare-download" onclick="prepare()">Download</button>
+        <script>
+          function prepare() {
+            const tab = window.open("", "_blank")
+            setTimeout(() => {
+              tab.close()
+              alert("今日下载次数已达上限，请明天再来。")
+            }, 100)
+          }
+        </script>
+    """
+    clock = monotonic()
+    monkeypatch.setattr(browser_module, "monotonic", lambda: clock)
+    browser = browser_module.SubHDBrowser(tmp_path, origin, False)
+    browser._record("main")
+    saved = browser.state()
+    with pytest.raises(ValueError, match="今日下载次数已达上限"):
+        if renew:
+            browser.renew(lambda code: None)
+        else:
+            browser.download(origin + "/a/abc")
+    other_job = browser_module.SubHDBrowser(tmp_path, origin, False)
+    with pytest.raises(ValueError, match="今日下载次数已达上限"):
+        other_job.download(origin + "/a/abc")
+    assert len(browser_contexts) == 1
+    assert other_job.state() == saved
+    pages["/a/abc"] = pages["/a/abc"].replace("今日下载次数已达上限，请明天再来。", "字幕已删除")
+    # Manual previews can check server availability even during the pause.
+    progress = (lambda code: None) if renew else None
+    if not renew:
+        clock += browser_module._QUOTA_COOLDOWN
+    with pytest.raises(ValueError, match="字幕已删除"):
+        other_job.download(origin + "/a/abc", progress)
+    assert len(browser_contexts) == 2
+    assert other_job.state() == saved
+
+
+def test_background_download_reuses_only_recent_same_profile_files(
+    monkeypatch, tmp_path, subhd_modules, serve_subhd_pages, browser_contexts,
+):
+    browser_module, _ = subhd_modules
+    origin, pages = serve_subhd_pages
+    pages["/a/abc"] = '<a class="subtitle-prepare-download" href="/down/abc" target="_blank">Download</a>'
+    pages["/down/abc"] = """
+        <button class="download-submit" onclick="downloadSubtitle()">Download</button>
+        <script>
+          function downloadSubtitle() {
+            const link = document.createElement('a')
+            link.href = URL.createObjectURL(new Blob(['first subtitle']))
+            link.download = 'episode.srt'
+            link.click()
+          }
+        </script>
+    """
+    cache = sys.modules[browser_module.SubHDDownloadCache.__module__]
+    clock = cache.time()
+    monkeypatch.setattr(cache, "time", lambda: clock)
+    browser = browser_module.SubHDBrowser(tmp_path, origin, False)
+    url = origin + "/a/abc"
+    assert browser.download(url) == ("episode.srt", b"first subtitle")
+    clock += 3 * 86400 + 3600
+    other_job = browser_module.SubHDBrowser(tmp_path, origin, False)
+    pages["/down/abc"] = pages["/down/abc"].replace("first subtitle", "new subtitle")
+    assert other_job.download(url)[1] == b"first subtitle"
+    assert len(browser_contexts) == 1
+    other_profile = browser_module.SubHDBrowser(tmp_path / "second", origin, False)
+    assert other_profile.download(url)[1] == b"new subtitle"
+    assert other_job.download(url, lambda code: None)[1] == b"new subtitle"
+    assert other_job.download(url)[1] == b"new subtitle"
+    clock += cache._CACHE_TTL
+    pages["/down/abc"] = pages["/down/abc"].replace("new subtitle", "updated subtitle")
+    assert other_job.download(url)[1] == b"updated subtitle"
+    assert len(browser_contexts) == 4
+
+
+def test_cache_evicts_oldest_and_discards_oversized_refresh(monkeypatch, tmp_path, subhd_modules):
+    browser_module, _ = subhd_modules
+    cache = sys.modules[browser_module.SubHDDownloadCache.__module__]
+    monkeypatch.setattr(cache, "_CACHE_BYTES", 8)
+    monkeypatch.setattr(cache, "_MAX_FILE_BYTES", 5)
+    store = cache.SubHDDownloadCache(tmp_path / "main")
+    store.store("first", "first.srt", b"1234")
+    store.store("second", "second.srt", b"abcd")
+    store.store("third", "third.srt", b"test")
+    assert store.get("first") is None
+    assert store.get("second") == ("second.srt", b"abcd")
+    store.store("second", "second.srt", b"too big")
+    assert store.get("second") is None
+    assert store.get("third") == ("third.srt", b"test")
+
+
+def test_subhd_single_episodes_do_not_compete_with_season_packs(subhd_modules):
+    browser_module, _ = subhd_modules
+    matcher = importlib.import_module(browser_module.__package__ + ".matcher")
+    single = {"provider": "subhd", "title": "Show.S01E02", "episode": 2}
+    assert not matcher.is_auto_season_candidate(single)
+    assert matcher.is_auto_season_candidate({**single, "title": "Show.S01E02-E08"})
+    assert matcher.is_auto_season_candidate({**single, "title": "示例 第2集至第4集"})
+    assert matcher.is_auto_season_candidate({**single, "episode": 0, "title": "Show.S01"})
+    assert matcher.is_auto_season_candidate({**single, "provider": "assrt"})
+
+
+def test_subhd_series_identity_is_not_an_episode_title_keyword(subhd_modules):
+    browser_module, _ = subhd_modules
+    matcher = importlib.import_module(browser_module.__package__ + ".matcher")
+    target = {"media_type": "tv", "title": "星河", "en_title": "Orbit", "season": 1, "episode": 2, "tmdb_id": "321"}
+
+    def conflict(title, **metadata):
+        return matcher.automatic_identity_conflict({"provider": "subhd", "title": title, **metadata}, [target])
+
+    assert conflict("Other.Show.S01E02.Into.Orbit")
+    assert conflict("An Orbit Around The World S01E02")
+    assert not conflict("Orbit.S01E02.HDTV")
+    assert not conflict("星河 S01E02")
+    assert not conflict("Other.Show.S01E02.Into.Orbit", tmdb_id="321")
+
+
+def test_browser_waits_for_official_page_then_reuses_profile(
+    monkeypatch, tmp_path, subhd_modules, serve_subhd_pages, browser_contexts,
+):
     browser_module, _ = subhd_modules
     monkeypatch.setattr(browser_module, "_WECHAT_STATUS_GRACE", 0.1)
     origin, pages = serve_subhd_pages
@@ -217,56 +361,44 @@ def test_browser_waits_for_official_page_then_reuses_profile(
           }
         </script>
     """
-    contexts = []
     seen = []
-    with playwright.sync_playwright() as browser_api:
-        if not Path(browser_api.chromium.executable_path).is_file():
-            pytest.skip("Chromium is unavailable")
 
-        def launch(*, user_data_dir, headless, accept_downloads, **kwargs):
-            context = browser_api.chromium.launch_persistent_context(
-                user_data_dir, headless=headless, accept_downloads=accept_downloads
-            )
-            contexts.append(context)
-            return context
+    def progress(code):
+        if code:
+            seen.append(code)
+            browser_contexts[-1].pages[-1].evaluate("completeWechat()")
 
-        def progress(code):
-            if code:
-                seen.append(code)
-                contexts[-1].pages[-1].evaluate("completeWechat()")
+    browser = browser_module.SubHDBrowser(tmp_path, origin, False)
+    assert browser.download(origin + "/a/abc", progress) == ("episode.srt", result)
+    assert seen == ["001234"]
+    first_state = browser.state()
+    assert first_state["slot"] == "main"
+    assert datetime.fromisoformat(first_state["expires_at"]) - datetime.fromisoformat(
+        first_state["verified_at"]
+    ) == timedelta(days=30)
+    seen.clear()
+    assert browser.download(origin + "/a/abc", progress) == ("episode.srt", result)
+    assert seen == []
+    assert browser.state() == first_state
+    assert not browser.reminder_due()
+    soon = datetime.now(UTC) + timedelta(days=1)
+    browser._save_state({**first_state, "expires_at": soon.isoformat()})
+    assert browser.reminder_due()
+    with browser._lock():
+        browser.mark_reminded()
+    assert not browser.reminder_due()
 
-        monkeypatch.setitem(sys.modules, "cloakbrowser", SimpleNamespace(launch_persistent_context=launch))
-        browser = browser_module.SubHDBrowser(tmp_path, origin, False)
-        assert browser.download(origin + "/a/abc", progress) == ("episode.srt", result)
-        assert seen == ["001234"]
-        first_state = browser.state()
-        assert first_state["slot"] == "main"
-        assert datetime.fromisoformat(first_state["expires_at"]) - datetime.fromisoformat(
-            first_state["verified_at"]
-        ) == timedelta(days=30)
-        seen.clear()
-        assert browser.download(origin + "/a/abc", progress) == ("episode.srt", result)
-        assert seen == []
-        assert browser.state() == first_state
-        assert not browser.reminder_due()
-        soon = datetime.now(timezone.utc) + timedelta(days=1)
-        browser._save_state({**first_state, "expires_at": soon.isoformat()})
-        assert browser.reminder_due()
-        with browser._lock():
-            browser.mark_reminded()
-        assert not browser.reminder_due()
+    def cancel(code):
+        if code:
+            raise ValueError("cancelled")
 
-        def cancel(code):
-            if code:
-                raise ValueError("cancelled")
-
-        old_state = browser.state()
-        with pytest.raises(ValueError, match="cancelled"):
-            browser.renew(cancel)
-        assert browser.state() == old_state
-        assert browser.renew(progress)["slot"] == "renew"
-        seen.clear()
-        assert browser.download(origin + "/a/abc", progress) == ("episode.srt", result)
-        assert seen == []
-        with pytest.raises(ValueError, match="不属于"):
-            browser.download("https://example.org/a/abc", progress)
+    old_state = browser.state()
+    with pytest.raises(ValueError, match="cancelled"):
+        browser.renew(cancel)
+    assert browser.state() == old_state
+    assert browser.renew(progress)["slot"] == "renew"
+    seen.clear()
+    assert browser.download(origin + "/a/abc", progress) == ("episode.srt", result)
+    assert seen == []
+    with pytest.raises(ValueError, match="不属于"):
+        browser.download("https://example.org/a/abc", progress)

@@ -13,6 +13,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from ..matching.subtitle_language import auto_rank_candidates, required_auto_languages
 from ..matching.subtitle_validation import validate_online_subtitle_files
 from ..online.online_subtitle import build_search_keywords
+from ..online_subtitles.matcher import is_auto_season_candidate
 
 
 @dataclass(frozen=True)
@@ -188,7 +189,9 @@ class AutoTransferSeasonCache:
         candidates = [
             item
             for item in search_result.get("results") or []
-            if item.get("downloadable") is not False and owner._safe_int(item.get("score"), 0) >= owner._auto_search_min_score
+            if item.get("downloadable") is not False
+            and owner._safe_int(item.get("score"), 0) >= owner._auto_search_min_score
+            and is_auto_season_candidate(item)
         ]
         candidates = auto_rank_candidates(
             candidates,

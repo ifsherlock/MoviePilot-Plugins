@@ -4,20 +4,26 @@ import hashlib
 import json
 import re
 import shutil
+from collections.abc import Callable
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from time import monotonic
-from typing import Callable
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from app.sdk.config import settings
 
 from .shared import _looks_like_html_bytes
+from .subhd_cache import SubHDDownloadCache
 
 _PROFILE_LOCK = Lock()
+_QUOTA_MESSAGE = "今日下载次数已达上限"
+_QUOTA_COOLDOWN = 30 * 60
+# Providers are recreated between jobs. Access only under _PROFILE_LOCK.
+_quota_until: dict[Path, float] = {}
+
 _PAGE_TIMEOUT = 30_000
 _DOWNLOAD_LIMIT = 50 * 1024 * 1024
 _WECHAT_TIMEOUT = 300
@@ -35,6 +41,17 @@ WeChatProgress = Callable[[str], None]
 def _origin(url: str) -> tuple:
     parsed = urlsplit(url)
     return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+
+
+def _capture_alerts(page) -> list[str]:
+    messages = []
+
+    def dismiss(dialog):
+        messages.append(dialog.message)
+        dialog.dismiss()
+
+    page.on("dialog", dismiss)
+    return messages
 
 
 class SubHDBrowser:
@@ -58,9 +75,20 @@ class SubHDBrowser:
         with self._lock():
             state = self.state()
             profile = self._profile_slot(state["slot"])
+            subtitle_id = match.group(1)
+            cache = SubHDDownloadCache(profile)
+            # Interactive previews always fetch the latest copy from SubHD.
+            if progress is None:
+                cached = cache.get(subtitle_id)
+                if cached is not None:
+                    return cached
+                if _quota_until.get(self.profile, 0) > monotonic():
+                    raise ValueError(f"SubHD {_QUOTA_MESSAGE}，已暂缓自动下载")
             with self._open(profile) as page:
-                download_page = self._open_download_page(page, match.group(1))
-                return self._click_and_read(download_page, progress, lambda: self._record(state["slot"]))
+                download_page = self._open_download_page(page, subtitle_id)
+                result = self._click_and_read(download_page, progress, lambda: self._record(state["slot"]))
+            cache.store(subtitle_id, *result)
+            return result
 
     def renew(self, progress: WeChatProgress) -> dict:
         with self._lock():
@@ -106,7 +134,7 @@ class SubHDBrowser:
         temporary.replace(self.state_file)
 
     def _record(self, slot: str):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self._save_state({
             "slot": slot, "verified_at": now.isoformat(),
             "expires_at": (now + VALIDITY).isoformat(),
@@ -140,8 +168,8 @@ class SubHDBrowser:
 
     @contextmanager
     def _open(self, profile):
-        from playwright.sync_api import Error as BrowserError
         from cloakbrowser import launch_persistent_context
+        from playwright.sync_api import Error as BrowserError
 
         try:
             profile.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -159,33 +187,43 @@ class SubHDBrowser:
         except BrowserError as exc:
             raise ValueError("SubHD 浏览器未能打开下载页面或取回文件，请重试") from exc
 
+    def _site_error(self, text: str) -> ValueError:
+        message = " ".join(text.split())[:200]
+        if _QUOTA_MESSAGE in message:
+            _quota_until[self.profile] = monotonic() + _QUOTA_COOLDOWN
+        return ValueError(f"SubHD {message}")
+
     def _open_download_page(self, detail, subtitle_id: str):
+        from playwright.sync_api import Error as BrowserError
+
         response = detail.goto(
             f"{self.root_url}/a/{subtitle_id}", wait_until="domcontentloaded", timeout=_PAGE_TIMEOUT
         )
         if not response or not response.ok or _origin(detail.url) != self.origin:
             raise ValueError("SubHD 字幕详情页无法访问")
-        with detail.expect_popup(timeout=_PAGE_TIMEOUT) as opened:
-            detail.locator(".subtitle-prepare-download").first.click(timeout=_PAGE_TIMEOUT)
-        page = opened.value
-        page.wait_for_url(
-            lambda url: _origin(url) == self.origin and urlsplit(url).path.startswith("/down/"),
-            wait_until="domcontentloaded",
-            timeout=_PAGE_TIMEOUT,
-        )
+        # SubHD opens a blank tab first. On rejection it closes that tab and
+        # reports the reason on the original page, before /down/ can load.
+        alerts = _capture_alerts(detail)
+        try:
+            with detail.expect_popup(timeout=_PAGE_TIMEOUT) as opened:
+                detail.locator(".subtitle-prepare-download").first.click(timeout=_PAGE_TIMEOUT)
+            page = opened.value
+            page.wait_for_url(
+                lambda url: _origin(url) == self.origin and urlsplit(url).path.startswith("/down/"),
+                wait_until="domcontentloaded",
+                timeout=_PAGE_TIMEOUT,
+            )
+        except BrowserError as exc:
+            if not alerts:
+                raise
+            raise self._site_error(alerts[0]) from exc
+        _quota_until.pop(self.profile, None)
         return page
 
-    @staticmethod
-    def _click_and_read(page, progress: WeChatProgress | None, verified, *, verify_only=False):
+    def _click_and_read(self, page, progress: WeChatProgress | None, verified, *, verify_only=False):
         files = []
-        alerts = []
-
-        def dismiss(dialog):
-            alerts.append(dialog.message)
-            dialog.dismiss()
-
+        alerts = _capture_alerts(page)
         page.on("download", lambda download: files.append(download))
-        page.on("dialog", dismiss)
         button = page.locator(_SUBMIT).first
         button.wait_for(timeout=_PAGE_TIMEOUT)
         wechat = page.locator(_WECHAT_BOX)
@@ -206,7 +244,7 @@ class SubHDBrowser:
                 progress(shown_code)
                 prompted = prompted or bool(shown_code)
             if alerts or limit.is_visible():
-                raise ValueError(alerts[0] if alerts else limit.inner_text())
+                raise self._site_error(alerts[0] if alerts else limit.inner_text())
             needs_wechat = wechat.is_visible()
             if needs_wechat:
                 clicked = False

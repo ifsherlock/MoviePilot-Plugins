@@ -326,6 +326,22 @@ def test_fallback_keeps_existing_single_file(workflow, tmp_path, pair):
     assert (tmp_path / "Show.S01E01.中英双语.zh-CN.ass").exists() == pair
 
 
+@pytest.mark.parametrize("sup_modules", ["plugins.v3"], indirect=True)
+def test_subhd_season_selects_package_before_single_episode_candidates(workflow, tmp_path):
+    entries = [entry_for(tmp_path, 1), entry_for(tmp_path, 2)]
+    package = subtitle_pack(["Show.S01E01.chi&eng.ass", "Show.S01E02.chi&eng.ass"])
+    serve_zip(workflow, package)
+    workflow.online.search.return_value = {"results": [
+        {"provider": "subhd", "title": "Show.S01E01 中英双语", "score": 99, "episode": 1},
+        {"provider": "subhd", "title": "Show.S01 中英双语", "score": 95, "episode": 0},
+    ]}
+    result = workflow.season.search_write_package(entries)
+    assert result["status"] == "written", result
+    assert workflow.online.download.call_count == 1
+    assert workflow.online.download.call_args.args[0][0]["episode"] == 0
+    assert len(list(tmp_path.glob("*.ass"))) == 2
+
+
 def test_bad_season_does_not_replace_cache(workflow, tmp_path):
     entries = [entry_for(tmp_path, 1), entry_for(tmp_path, 2)]
     serve_zip(workflow, subtitle_pack(["Another.S01E01.chi&eng.srt"]))

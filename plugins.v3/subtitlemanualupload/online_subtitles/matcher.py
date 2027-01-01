@@ -223,6 +223,40 @@ def _has_release_title(label: str) -> bool:
     return bool(prefix and not _is_generic_language_alias(prefix) and re.search(r"[^\W\d_]", prefix))
 
 
+def is_auto_season_candidate(item: Dict[str, Any]) -> bool:
+    """Leave explicit single-episode SubHD releases for the per-episode search."""
+    if item.get("provider") != "subhd" or not item.get("episode"):
+        return True
+    # A range is parsed with the first episode number, but can cover multiple targets.
+    return bool(re.search(
+        r"(?:E|第)\s*\d{1,3}[集话話]?\s*(?:[-~～—至、+&]\s*(?:S\d{1,2})?E?|E)\s*(?:第)?\d{1,3}(?:\b|[集话話])"
+        r"|全集|整季|全\s*\d+\s*集|\bcomplete\b",
+        str(item.get("title") or ""), re.I,
+    ))
+
+
+def _subhd_series_conflict(result: Dict[str, Any], ctx: Dict[str, Any]) -> bool:
+    if result.get("provider") != "subhd" or ctx["media_type"] != "tv":
+        return False
+    title = str(result.get("title") or "")
+    if not _episode_from_text(title):
+        return False
+    found = _identity_ids(result)
+    if any(ids & found[field] for field, ids in ctx["expected_ids"].items()):
+        return False
+    # A single English word inside another show's title or episode name is not
+    # a series match. Keep translated aliases and titles before the episode marker.
+    matched = [a for a in ctx["series_aliases"] if _strong_title_matches(a, title)]
+    if not matched:
+        return False
+    prefix = _normalize_title_for_match(_RELEASE_MARKER.split(title, maxsplit=1)[0])
+    for alias in matched:
+        token = _normalize_title_for_match(alias)
+        if not re.fullmatch(r"[a-z]+", token) or prefix.split()[-1:] == [token]:
+            return False
+    return True
+
+
 def automatic_identity_conflict(
     result: Dict[str, Any],
     targets: List[Dict[str, Any]],
@@ -237,6 +271,8 @@ def automatic_identity_conflict(
     conflict = _metadata_conflict_reason(result, ctx["expected_ids"])
     if conflict:
         return conflict
+    if _subhd_series_conflict(result, ctx):
+        return "SubHD 剧名与分集标题混淆"
     movie = ctx["movie"]
     if movie and (_safe_int(result.get("season")) or _safe_int(result.get("episode"))
                   or str(result.get("media_type") or "").lower() in {"tv", "episode", "series"}):
